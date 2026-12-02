@@ -76,7 +76,7 @@ test('SG5 signature files: a member uploads into her own folder only; the admin 
 }));
 
 test('SG6 the admin\'s own signature image is readable by the admin alone', () => withTx(async ({ as }) => {
-  await as(U.admin, "insert into storage.objects (bucket_id, name, owner_id) values ('signatures', 'admin/signature.png', $1)", [U.admin]);
+  await as(U.admin, "insert into storage.objects (bucket_id, name, owner_id) values ('signatures', 'admin/signature.png', $1) on conflict do nothing", [U.admin]);
   const see = async (u) => (await as(u, "select 1 from storage.objects where bucket_id = 'signatures' and name = 'admin/signature.png'")).length === 1;
   assert.ok(await see(U.admin));
   for (const u of [U.m1, U.lead, U.m3]) assert.ok(!(await see(u)));
