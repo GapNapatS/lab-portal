@@ -392,7 +392,7 @@ async function renderPeople() {
     ${[...sections.values()].filter(s => s.list.length).map(s => `<div class="role-head">${s.color ? `<span class="dot" style="background:${s.color}"></span>` : ''}${esc(s.label)} — ${s.list.length}</div>${s.list.map(row).join('')}`).join('')}
     ${invited.length ? `<div class="role-head">Invited, not joined yet — ${invited.length}</div>${invited.map(r => `<button class="person invited" data-invited="${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="pname">${esc(r.name)}</span></button>`).join('')}` : ''}
     ${isAdmin() ? `<details class="roles-admin"><summary class="role-head">⚙ Roles and invites</summary>
-      ${groups.map(g => `<div class="role-edit"><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"></div>`).join('')}
+      ${groups.map(g => `<div class="role-edit"><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
       <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
       ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</details>` : ''}`;
@@ -409,11 +409,16 @@ async function renderPeople() {
   box.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => guard(async () => { if (confirm('Reject this request?')) await setStatus(b.dataset.reject, 'removed'); }));
   box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
   box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => profileCard(b.dataset.person));
-  box.querySelectorAll('[data-invited]').forEach(b => b.onclick = () => invitedCard(b.dataset.invited));
+  box.querySelectorAll('[data-invited]').forEach(b => b.onclick = () => guard(() => invitedCard(b.dataset.invited)));
   if (!isAdmin()) return;
   box.querySelectorAll('[data-gcolor]').forEach(i => i.onchange = () => guard(async () => { must(await sb.from('groups').update({ color: i.value }).eq('id', i.dataset.gcolor)); await again(); }));
   box.querySelectorAll('[data-gname]').forEach(i => i.onchange = () => guard(async () => { const name = i.value.trim(); if (!name) return;
     must(await sb.from('groups').update({ name }).eq('id', i.dataset.gname)); await again(); }));
+  box.querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => guard(async () => {
+    const g = groups.find(x => x.id === b.dataset.gdel);
+    if (!confirm(`Delete the role "${g.name}"? Its members keep their accounts, but its group-only announcements, files and channels are deleted too, and tasks lose it as an audience.`)) return;
+    must(await sb.from('groups').delete().eq('id', g.id)); await again(); render();
+  }));
   document.getElementById('g-add').onclick = () => guard(async () => {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
     must(await sb.from('groups').insert({ name })); await again();
@@ -463,10 +468,25 @@ function profileCard(id) {
   if (end) end.onclick = () => guard(async () => { if (!confirm('End this member\'s access? Their work stays.')) return;
     must(await sb.from('members').update({ status: 'removed' }).eq('id', id)); await done(); });
 }
-function invitedCard(id) {
+async function invitedCard(id) {
   const r = S.people.roster.find(x => x.id === id); if (!r) return;
-  dialog(`<h2>${esc(r.name)}</h2><p class="dim">Invited, not joined yet. Give them tasks now; when they sign in and ask to join, pick "This is ${esc(r.name)}" on their request and everything moves to their account.</p>
-    <p><button class="small" id="inv-del">Remove from the list</button></p>`);
+  const P = S.people, gm = must(await sb.from('group_members').select('*').eq('member_id', id)), gname = Object.fromEntries(P.groups.map(g => [g.id, g]));
+  const roles = [...gm.map(x => ({ k: 'g:' + x.group_id, label: gname[x.group_id]?.name, color: gname[x.group_id]?.color })),
+    ...gm.filter(x => x.is_lead).map(x => ({ k: 'lead:' + x.group_id, label: '👑 Lead · ' + gname[x.group_id]?.name, color: gname[x.group_id]?.color }))];
+  const addable = [...P.groups.filter(g => !gm.some(x => x.group_id === g.id)).map(g => ({ k: 'g:' + g.id, label: g.name })),
+    ...gm.filter(x => !x.is_lead).map(x => ({ k: 'lead:' + x.group_id, label: '👑 Lead of ' + gname[x.group_id]?.name }))];
+  dialog(`<div class="pop"><div class="pop-banner" style="background:var(--chip)"></div><span class="avatar pop-av" style="background:var(--dim)">${esc(initials(r.name))}</span>
+    <div class="pop-body"><h2>${esc(r.name)}</h2><p class="dim" style="margin:0">Invited, not joined yet. Give them roles and tasks now; when they sign in and ask to join, pick "This is ${esc(r.name)}" on their request and everything moves to their account.</p>
+    <div class="role-head" style="margin-top:14px">Roles</div>
+    <div class="roles">${roles.map(x => `<span class="role-chip"><span class="dot" style="background:${x.color || '#99aab5'}"></span>${esc(x.label)}<button data-unrole="${x.k}" aria-label="Remove ${esc(x.label)}">✕</button></span>`).join('') || '<span class="dim">No roles</span>'}
+      ${addable.length ? `<span class="role-add"><select id="add-role" aria-label="Add a role"><option value="">＋</option>${addable.map(x => `<option value="${x.k}">${esc(x.label)}</option>`).join('')}</select></span>` : ''}</div>
+    <p style="margin-top:16px"><button class="small" id="inv-del">Remove from the list</button></p></div></div>`);
+  const apply = (k, on) => guard(async () => { const [kind, gid] = k.split(':');
+    if (kind === 'g') { if (on) must(await sb.from('group_members').insert({ group_id: gid, member_id: id })); else must(await sb.from('group_members').delete().eq('group_id', gid).eq('member_id', id)); }
+    else must(await sb.from('group_members').update({ is_lead: on }).eq('group_id', gid).eq('member_id', id));
+    document.getElementById('dlg').close(); await renderPeople(); });
+  document.querySelectorAll('[data-unrole]').forEach(b => b.onclick = () => apply(b.dataset.unrole, false));
+  const add = document.getElementById('add-role'); if (add) add.onchange = () => add.value && apply(add.value, true);
   document.getElementById('inv-del').onclick = () => guard(async () => {
     if (!confirm(`Remove ${r.name}? Their task assignments and recorded work go too.`)) return;
     must(await sb.from('members').delete().eq('id', id)); document.getElementById('dlg').close(); await renderPeople();
