@@ -1163,9 +1163,14 @@ async function viewChat() {
     mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null, imgs: {}, more: false, typing: {}, files: {}, links: {} };
   C.files = Object.fromEntries(must(await sb.from('library_files').select('id,title,group_id,folder_id')).map(f => [f.id, f]));
   C.links = Object.fromEntries(Object.values(C.files).map(f => [f.title, f.id]));
-  if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
+  const fbGroup = C.fb = L.groups.find(g => g.name === 'Beta testing' && seesGroup(g.id)) || null;   // bugs and suggestions list lives in the Beta testing group
+  if (!(S.chan === 'fb' && fbGroup) && (!S.chan || !chans.some(c => c.id === S.chan))) S.chan = chans[0]?.id || null;
   // phones show either the channel list or one channel (Discord mobile); the list alone opens nothing and marks nothing read
   C.listOnly = matchMedia('(max-width:720px)').matches && S.chatPane !== 'chat';
+  if (S.chan === 'fb' && fbGroup) {
+    $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}"><aside class="side" id="side"></aside><section class="pane" id="fbpane"></section></div>`;
+    renderSide(); return viewFeedback(fbGroup, my);
+  }
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
@@ -1216,7 +1221,8 @@ function renderSide() {
       }).join('')}</div>`;
   }).join('');
   const side = document.getElementById('side');
-  side.innerHTML = (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
+  const fbBtn = C.fb ? `<div class="cat"><button class="cat-head" disabled>${esc(C.fb.name)}</button><button class="ch ${S.chan === 'fb' && !C.listOnly ? 'on' : ''}" data-chan="fb">☑️ Bugs and suggestions</button></div>` : '';
+  side.innerHTML = (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + fbBtn + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
   side.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; S.chatPane = 'chat'; render(); });
   side.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { C.collapsed[b.dataset.cat] = !C.collapsed[b.dataset.cat]; renderSide(); });
   if (isAdmin()) document.getElementById('c-new').onclick = () => channelForm(null);
@@ -1634,6 +1640,32 @@ async function refreshBadges() {
   } catch (e) { /* badges are a nicety; never break the page */ }
 }
 setInterval(() => { S.bdAt = 0; refreshBadges(); }, 60000);
+
+// Bugs and suggestions: a to-do list. Members add; nobody ticks in the app; the AI ticks and writes what was done (scripts/feedback.js).
+async function viewFeedback(g, my) {
+  const items = must(await sb.from('feedback_items').select('*').eq('group_id', g.id).order('created_at'));
+  const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
+  if (my !== S.seq) return;
+  const open = items.filter(i => i.status === 'open'), done = items.filter(i => i.status === 'done').reverse();
+  const row = (i) => `<div class="fb-item ${i.status}"><div class="fb-top"><span class="chip">${i.kind}</span> <b>${esc(names[i.author_id] || '?')}</b> <span class="dim">${fmt(i.created_at)}</span>
+      ${isAdmin() || (i.author_id === S.user.id && i.status === 'open') ? `<button class="small fb-del" data-id="${i.id}" title="Delete" aria-label="Delete">🗑</button>` : ''}</div>
+    <div class="fb-body">${esc(i.body)}</div>
+    ${i.status === 'done' ? `<details class="fb-res"><summary>✅ Done ${fmt(i.resolved_at)}: what was done</summary><pre class="text">${esc(i.resolution)}</pre></details>` : '<div class="dim">Waiting for the AI to pick it up</div>'}</div>`;
+  document.getElementById('fbpane').innerHTML = `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button><b>Bugs and suggestions</b><span class="dim">Add what you find. The AI ticks it off and says what it did.</span></div>
+    <div class="fb-wrap">${done.length ? `<details class="fb-done"><summary>Done (${done.length})</summary>${done.map(row).join('')}</details>` : ''}
+      ${open.length ? open.map(row).join('') : '<p class="dim">Nothing waiting. Add the first one below.</p>'}
+      <div class="fb-add"><select id="fb-kind"><option value="bug">Bug</option><option value="suggestion">Suggestion</option></select>
+        <textarea id="fb-body" maxlength="2000" rows="2" placeholder="What happened, or what would help?"></textarea><button class="primary" id="fb-send">Add</button></div></div>`;
+  document.getElementById('back').onclick = () => { S.chatPane = 'list'; render(); };
+  document.getElementById('fb-send').onclick = () => guard(async () => {
+    const body = document.getElementById('fb-body').value.trim(); if (!body) throw new Error('Write what you found first.');
+    must(await sb.from('feedback_items').insert({ group_id: g.id, kind: document.getElementById('fb-kind').value, body })); render();
+  });
+  document.querySelectorAll('.fb-del').forEach(b => b.onclick = () => guard(async () => {
+    if (!confirm('Delete this item?')) return;
+    must(await sb.from('feedback_items').delete().eq('id', b.dataset.id)); render();
+  }));
+}
 
 // ---------- Icons instead of emoji in the interface (Yanida's #bugs suggestion, Gap 2 Dec 2026: "emojis all around is a bit odd") ----------
 // Interface text keeps its emoji characters in the code; this swaps them for line icons (inline SVG, drawn in the current text colour) after every render.

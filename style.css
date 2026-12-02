@@ -376,3 +376,10 @@ svg.ico{width:1.1em;height:1.1em;vertical-align:-0.18em;flex:none;display:inline
 /* M5: red counts on the bottom bar */
 #bar [data-tab]{position:relative}
 .tab-badge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#d92d20;color:#fff;font-size:.68rem;font-weight:700;line-height:18px;text-align:center;box-sizing:border-box}
+
+/* M5: bugs and suggestions list */
+.fb-wrap{padding:12px 16px;overflow:auto;flex:1}
+.fb-item{border:1px solid var(--line,#e3e6ea);border-radius:10px;padding:10px 12px;margin:0 0 10px;background:var(--card,#fff)}
+.fb-item.done{opacity:.85}.fb-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.fb-top .fb-del{margin-left:auto}
+.fb-body{margin:6px 0;white-space:pre-wrap}.fb-res summary{cursor:pointer}.fb-add{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.fb-done{margin-bottom:12px}.fb-done>summary{cursor:pointer;font-weight:600;margin-bottom:8px}
