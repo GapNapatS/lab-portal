@@ -147,21 +147,14 @@ function createChooser() {
   document.querySelectorAll('[data-make]').forEach(b => b.onclick = () => {
     document.getElementById('dlg').close();
     if (b.dataset.make === 'news') { S.tab = 'news'; S.compose = 'news'; render(); }
-    else { S.tab = 'tasks'; S.taskView = 'who'; S.compose = 'task'; render(); }
+    else { S.tab = 'projects'; S.compose = 'task'; render(); }
   });
 }
 
-// ---------- Tasks: "My tasks | Who submitted" switch (admins and leads) ----------
+// ---------- Tasks tab = My tasks only. Tracking who has sent what lives on the Projects tab (Gap, 2 Dec 2026: one place, not two) ----------
 async function viewTasks() {
-  const my = S.seq;
-  if (S.compose === 'task') { S.compose = null; const d = await loadTasks(); return taskForm(null, d, ...(await formLists())); }
-  if (my !== S.seq) return;
-  if (!canCreate()) return viewMine();
-  S.taskView = S.taskView || (isAdmin() ? 'who' : 'mine');
-  $view().innerHTML = `<div class="seg" role="tablist">${[['mine', 'My tasks'], ['who', 'Who submitted']].map(([k, l]) =>
-    `<button data-tv="${k}" class="${S.taskView === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="tv"><p class="dim">Loading…</p></div>`;
-  $view().querySelectorAll('[data-tv]').forEach(b => b.onclick = () => { S.taskView = b.dataset.tv; render(); });
-  return S.taskView === 'mine' ? viewMine(document.getElementById('tv')) : viewWho(document.getElementById('tv'));
+  if (S.compose === 'task') { S.tab = 'projects'; return viewProjects(); }
+  return viewMine();
 }
 async function formLists() {
   return Promise.all([sb.from('groups').select('*').order('name'), sb.from('members').select('id,name,status,role').in('status', ['active', 'invited']).order('name')]).then(rs => rs.map(must));
@@ -255,43 +248,6 @@ async function openSub(id) {
     link = `<p><a class="btn" href="${esc(u.signedUrl)}">Download ${esc(s.file_name || 'file')}</a></p>`;
   }
   dialog(`<h2>Submission</h2><p class="dim">${fmt(s.submitted_at)}</p>${link}${s.text ? `<pre class="text">${esc(s.text)}</pre>` : ''}`);
-}
-
-// ---------- Who submitted (admin + leads): one card per task = grid + edit/status buttons ----------
-async function viewWho(box) {
-  const [d, rows, [groups, people]] = await Promise.all([loadTasks(), sb.rpc('who_submitted').then(must), formLists()]);
-  const byTask = {};
-  rows.forEach(r => { (byTask[r.task_id] ||= { parts: new Map(), members: new Map(), cells: {} });
-    const t = byTask[r.task_id]; t.parts.set(r.part_id, r); t.members.set(r.member_id, r.member_name); t.cells[r.part_id + '|' + r.member_id] = r; });
-  const editable = (t) => isAdmin() || t.created_by === S.user.id;
-  const shown = d.tasks.filter(t => (editable(t) || byTask[t.id]) && !(t.project_id && !d.parts.some(p => p.task_id === t.id)));   // a project card with no parts lives only on its project page
-  const missing = rows.filter(r => r.status === 'missing').length;
-  const grid = (t) => { const g = byTask[t.id];
-    if (!g) return `<p class="dim">${t.status === 'draft' ? 'Draft: members can\'t see it yet.' : 'No members to show yet (admins are left out of the grid).'}</p>`;
-    return `<div class="grid-wrap"><table class="grid">
-      <tr><th>Member</th>${[...g.parts.values()].map(p => `<th>${esc(p.part_title)}<br><span class="dim">${fmt(p.deadline)}</span></th>`).join('')}</tr>
-      ${[...g.members.entries()].map(([mid, name]) => `<tr><td>${esc(name)}</td>${[...g.parts.keys()].map(pid => {
-        const c = g.cells[pid + '|' + mid];
-        return `<td class="cell s-${c.status}" ${c.submission_id ? `data-open="${c.submission_id}"` : ''} title="${LABEL[c.status]}">${ICON[c.status]}${c.submitted_at ? ` <span class="dim">${fmt(c.submitted_at)}${c.versions > 1 ? ' · v' + c.versions : ''}</span>` : ''}</td>`;
-      }).join('')}</tr>`).join('')}</table></div>`; };
-  box.innerHTML = `<p class="legend">✅ on time · 🟧 late · ❌ missing · ⏳ not yet due · — not assigned. Tap ✅ or 🟧 to open. ${missing ? `<b class="s-missing">${missing} missing</b>` : ''}</p>` +
-    (shown.length ? shown.map(t => {
-      const ps = d.parts.filter(p => p.task_id === t.id);
-      const who = t.assign_all ? 'the whole lab' : [...d.tg.filter(r => r.task_id === t.id).map(r => (groups.find(g => g.id === r.group_id) || {}).name),
-        ...d.tm.filter(r => r.task_id === t.id).map(r => (people.find(m => m.id === r.member_id) || {}).name)].filter(Boolean).join(', ') || 'nobody yet';
-      return `<div class="card"><h2>${esc(t.title)} <span class="chip">${t.status}</span>${t.mode === 'group' ? '<span class="chip">group</span>' : ''}</h2>
-        <p class="dim">For: ${esc(who)} · ${ps.map(p => esc(p.title) + ' due ' + fmt(p.deadline)).join(' · ') || 'no parts yet'}</p>
-        ${grid(t)}
-        ${editable(t) ? `<div class="task-actions"><button class="small" data-edit="${t.id}">✏️ Edit</button>
-        ${t.status !== 'open' ? `<button class="small" data-status="open" data-id="${t.id}">Open it (members see it)</button>` : ''}
-        ${t.status === 'open' ? `<button class="small" data-status="closed" data-id="${t.id}">Close (no more submissions)</button>` : ''}
-        ${t.status !== 'draft' ? `<button class="small" data-status="draft" data-id="${t.id}">Back to draft (hide)</button>` : ''}</div>` : ''}</div>`;
-    }).join('') : '<div class="card"><p class="dim">No tasks yet. Tap ＋ to set one.</p></div>');
-  box.querySelectorAll('td[data-open]').forEach(td => td.onclick = () => guard(() => openSub(td.dataset.open)));
-  box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => taskForm(d.tasks.find(t => t.id === b.dataset.edit), d, groups, people));
-  box.querySelectorAll('[data-status]').forEach(b => b.onclick = () => guard(async () => {
-    must(await sb.from('tasks').update({ status: b.dataset.status }).eq('id', b.dataset.id)); render();
-  }));
 }
 
 function taskForm(t, d, groups, people) {
@@ -413,6 +369,7 @@ async function viewProjects() {
   const my = S.seq;
   const d = await loadProjects();
   if (my !== S.seq) return;
+  if (S.compose === 'task') { S.compose = null; return newTaskPicker(d); }
   const p = S.project && d.projects.find(x => x.id === S.project);
   if (!p) { S.project = null; return projectList(d); }
   const box = $view();
@@ -488,7 +445,7 @@ async function openCard(id, d) {
   const partRows = c.ps.map(pt => `<li><b>${esc(pt.title)}</b> · due ${fmt(pt.deadline)}${c.who.length ? ' · ' + c.who.map(m => {
       const sub = d.subs.filter(x => x.part_id === pt.id && x.member_id === m).sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0];
       const st = sub ? (new Date(sub.submitted_at) > new Date(pt.deadline) ? 'late' : 'on-time') : (Date.now() > new Date(pt.deadline) ? 'missing' : 'pending');
-      return `<span class="s-${st}" title="${esc(d.name[m] || '')}: ${LABEL[st]}">${ICON[st]} ${esc((d.name[m] || '?').split(/\s+/)[0])}</span>`; }).join(' ') : ''}</li>`).join('');
+      return `<span class="s-${st}" ${sub ? `data-sub="${sub.id}" style="cursor:pointer"` : ''} title="${esc(d.name[m] || '')}: ${LABEL[st]}">${ICON[st]} ${esc((d.name[m] || '?').split(/\s+/)[0])}</span>`; }).join(' ') : ''}</li>`).join('');
   let ev = '';
   if (t.done_at) ev = `<div class="evidence"><b>✅ Done ${fmt(t.done_at)}${t.done_by ? ' by ' + esc(d.name[t.done_by] || '?') : ''}</b>
     ${t.done_note ? `<pre class="text">${esc(t.done_note)}</pre>` : ''}${t.done_url ? `<p><a href="${esc(t.done_url)}" target="_blank" rel="noopener">${esc(t.done_url)}</a></p>` : ''}
@@ -506,8 +463,11 @@ async function openCard(id, d) {
       <label>File (up to 20 MB)</label><input type="file" id="cd-fileup">
       <p><button class="primary" id="cd-done">${boss && c.sent ? 'Mark checked' : 'Mark done'}</button></p></details>` : ''}
     ${t.done_at && (boss || t.owner_id === meId()) && !preview() ? '<p><button class="small" id="cd-reopen">Reopen</button></p>' : ''}
-    ${isAdmin() ? `<p class="row" style="flex:0"><button class="small" id="cd-edit">✏️ Edit card</button><button class="small" id="cd-parts">Parts and people</button></p>` : ''}`);
+    ${isAdmin() ? `<p class="row" style="flex:0">${t.status !== 'open' ? '<button class="small" id="cd-st-open">Open it (people see it)</button>' : ''}${t.status === 'open' ? '<button class="small" id="cd-st-closed">Close (no more submissions)</button>' : ''}${t.status !== 'draft' ? '<button class="small" id="cd-st-draft">Back to draft (hide)</button>' : ''}</p>
+    <p class="row" style="flex:0"><button class="small" id="cd-edit">✏️ Edit card</button><button class="small" id="cd-parts">Parts and people</button></p>` : ''}`);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  document.querySelectorAll('#dlg [data-sub]').forEach(el => el.onclick = () => guard(() => openSub(el.dataset.sub)));
+  for (const k of ['open', 'closed', 'draft']) on('cd-st-' + k, () => guard(async () => { must(await sb.from('tasks').update({ status: k }).eq('id', t.id)); document.getElementById('dlg').close(); render(); }));
   on('cd-file', (e) => { e.preventDefault(); guard(() => download('submissions', t.done_file_path, t.done_file_name || 'evidence')); });
   on('cd-submit', () => { document.getElementById('dlg').close(); S.tab = 'tasks'; S.taskView = 'mine'; render(); });
   on('cd-reopen', () => guard(async () => { must(await sb.rpc('reopen_card', { card: t.id })); document.getElementById('dlg').close(); render(); }));
@@ -530,6 +490,20 @@ async function openCard(id, d) {
     } finally { b.disabled = false; }
   }));
 }
+// ＋ Create > New task: every task lives in a project (Gap, 2 Dec 2026); pick which one, then fill the card, then its parts and people.
+function newTaskPicker(d) {
+  if (!d.projects.length) { projectList(d); return; }
+  const misc = d.projects.find(p => p.name === 'Lab Misc');
+  dialog(`<h2>New task</h2><p class="dim">Which project does it belong to? One-off things go in Lab Misc.</p>
+    <label>Project</label><select id="np-proj">${d.projects.map(p => `<option value="${p.id}" ${misc ? (p === misc ? 'selected' : '') : ''}>${esc(p.name)}</option>`).join('')}</select>
+    <p><button class="primary" id="np-go">Next</button></p>`);
+  document.getElementById('np-go').onclick = () => {
+    const p = d.projects.find(x => x.id === document.getElementById('np-proj').value);
+    const ss = d.stages.filter(s => s.project_id === p.id);
+    document.getElementById('dlg').close();
+    cardForm(null, d, p, (ss.find(s => s.state === 'now') || ss[0] || {}).id);
+  };
+}
 // Admin: add or edit a card's face (title, owner, date, place). Parts and assignees use the full task form.
 function cardForm(t, d, p, stageId, col) {
   const ss = d.stages.filter(s => s.project_id === p.id);
@@ -549,8 +523,11 @@ function cardForm(t, d, p, stageId, col) {
     const rec = { title: v('cf-title'), stage_id: v('cf-stage'), col: p.kind === 'course' ? v('cf-col') : null, owner_id: v('cf-owner') || null,
       due_at: v('cf-due') ? endOfDay(v('cf-due')) : null, status: v('cf-status') };
     if (!rec.title) throw new Error('Give the card a title.');
-    if (t) must(await sb.from('tasks').update(rec).eq('id', t.id)); else must(await sb.from('tasks').insert(rec));
-    document.getElementById('dlg').close(); flash('Saved ✅'); render();
+    let made = null;
+    if (t) must(await sb.from('tasks').update(rec).eq('id', t.id)); else made = must(await sb.from('tasks').insert(rec).select('id').single());
+    document.getElementById('dlg').close(); flash('Saved ✅');
+    if (made) { const td = await loadTasks(); const nt = td.tasks.find(x => x.id === made.id); if (nt) return taskForm(nt, td, ...(await formLists())); }   // new card: straight on to its parts and people
+    render();
   });
   const del = document.getElementById('cf-del');
   if (del) del.onclick = () => guard(async () => {
