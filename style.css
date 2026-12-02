@@ -205,3 +205,21 @@ body.app{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
 .lb-nav{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:8px}
 /* collapsed upload (Files) */
 .slim-add{display:flex;justify-content:flex-end;margin-bottom:12px}
+/* M3c step 3: Discord-style roles */
+.role-head .dot,.role-chip .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.person .pname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}
+.person.invited{opacity:.6}.person.invited .avatar{background:var(--chip);color:var(--dim);border:1px dashed var(--dim)}
+.req select{margin-top:6px}
+.roles-admin summary{cursor:pointer;list-style:none}.roles-admin summary::-webkit-details-marker{display:none}
+.role-edit{display:flex;gap:6px;align-items:center;margin:4px 0}
+.role-edit input[type=color]{width:34px;height:30px;padding:2px;flex:0 0 auto;border-radius:6px}
+.pop{margin:-16px -16px 0;position:relative}
+dialog:has(.pop){padding-top:0;overflow:hidden}
+.pop-banner{height:64px}
+.pop-av{position:absolute!important;left:16px;top:28px;width:72px!important;height:72px!important;font-size:1.3rem!important;border:5px solid var(--card)}
+.pop-body{padding:44px 16px 0}.pop-body h2{margin:0 0 2px}
+.roles{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.role-chip{display:inline-flex;align-items:center;background:var(--chip);border-radius:6px;padding:3px 8px;font-size:.85rem}
+.role-chip button{border:0;background:none;padding:0 0 0 6px;font-size:.75rem;color:var(--dim)}
+.role-add select{width:auto;padding:3px 8px;font-size:.85rem;border-radius:6px;background:var(--chip)}
+.person .tag[title=Lead]{margin-left:0}

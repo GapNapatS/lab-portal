@@ -1,7 +1,7 @@
 // M3c access rules: Facebook-style news with photos (P) and editing your own post (E).
 // Fixture recap (lib.js): admin; Group One = lead (lead), m1, m2 (+ pending, removed); Group Two = m3.
 const test = require('node:test');
-const { withTx, U, G, assert } = require('./lib.js');
+const { withTx, U, G, T, P, assert } = require('./lib.js');
 
 const ann = async (as, uid = U.admin, group = null) => (await as(uid,
   "insert into public.announcements (title, body, group_id) values ('t', 'x', $1) returning *", [group]))[0];
@@ -61,4 +61,69 @@ test('E1 only the author edits a post; it gets an edited time; cannot move it to
   await refused(as(U.lead, 'update public.announcements set group_id = null where id = $1', [a.id]));
   await refused(as(U.lead, 'update public.announcements set author_id = $2 where id = $1', [a.id, U.m1]));
   await refused(as(U.lead, 'update public.announcements set ai_written = true where id = $1', [a.id]));  // the AI label is set only when posting
+}));
+
+// ---------- People = Discord member list + roles ----------
+test('R1 groups are coloured roles: a new group gets a palette colour; colours must be #rrggbb; only the admin recolours', () => withTx(async ({ as, refused }) => {
+  const [g] = await as(U.admin, "insert into public.groups (name) values ('Role X') returning color");
+  assert.match(g.color, /^#[0-9a-f]{6}$/i);
+  const [h] = await as(U.admin, "insert into public.groups (name, color) values ('Role Y', '#ed4245') returning color");
+  assert.equal(h.color, '#ed4245');
+  await refused(as(U.admin, "update public.groups set color = 'red' where id = $1", [G.g1]));
+  assert.equal((await as(U.lead, "update public.groups set color = '#000000' where id = $1 returning 1", [G.g1])).length, 0);
+  assert.equal((await as(U.admin, "update public.groups set color = '#3ba55d', name = 'Group Uno' where id = $1 returning 1", [G.g1])).length, 1);
+}));
+test('R2 member list: every active member sees every active member with admin flag and group roles (lead too); names only, no emails', () => withTx(async ({ as }) => {
+  const rows = await as(U.m3, 'select * from public.member_list()');   // m3 is in Group Two only, yet sees Group One people and roles
+  assert.deepEqual(Object.keys(rows[0]).sort(), ['groups', 'id', 'is_admin', 'name']);
+  const by = Object.fromEntries(rows.map(r => [r.id, r]));
+  assert.ok(by[U.admin].is_admin); assert.ok(by[U.lead]); assert.ok(!by[U.pend]); assert.ok(!by[U.gone]);
+  assert.deepEqual(by[U.lead].groups, [{ group_id: G.g1, is_lead: true }]);
+  assert.deepEqual(by[U.m3].groups, [{ group_id: G.g2, is_lead: false }]);
+  assert.equal((await as(U.pend, 'select * from public.member_list()')).length, 0);
+  assert.equal((await as(U.gone, 'select * from public.member_list()')).length, 0);
+}));
+test('R3 Admin role: the admin gives and takes it; the last admin can never lose it (no lock-out)', () => withTx(async ({ as, root, refused }) => {
+  // live admins (Gap) would make the fixture admin "not the last": set them aside inside this rolled-back transaction
+  await root("update public.members set role = 'member' where role = 'admin' and id <> all($1)", [Object.values(U)]);
+  assert.equal((await as(U.admin, "update public.members set role = 'admin' where id = $1 returning 1", [U.m1])).length, 1);
+  assert.equal((await as(U.m1, "update public.members set role = 'member' where id = $1 returning 1", [U.admin])).length, 1);  // two admins: fine
+  await refused(as(U.m1, "update public.members set role = 'member' where id = $1", [U.m1]));                                  // now the last one
+  await refused(as(U.m1, "update public.members set status = 'removed' where id = $1", [U.m1]));
+}));
+
+// ---------- Invited people: on the list before they register, linked when they join ----------
+const invite = async (as, uid, name) => (await as(uid, "insert into public.members (name, status) values ($1, 'invited') returning id, email, role, status", [name]))[0];
+test('I1 the admin can put a person on the list by name only (status invited, no account); nobody else can', () => withTx(async ({ as, refused }) => {
+  const p = await invite(as, U.admin, 'Ivy Invited');
+  assert.equal(p.status, 'invited'); assert.equal(p.email, null); assert.equal(p.role, 'member');
+  await refused(as(U.lead, "insert into public.members (name, status) values ('X', 'invited')"));
+  await refused(as(U.admin, "insert into public.members (name, status, role) values ('Y', 'invited', 'admin')"));   // invited are members only
+  await refused(as(U.admin, "insert into public.members (name, status) values ('Z', 'active')"));                    // active needs a real account
+}));
+test('I2 invited people can be given tasks and appear in the who-submitted grid; they are not in the member list', () => withTx(async ({ as, root }) => {
+  const p = await invite(as, U.admin, 'Ivy Invited');
+  await as(U.admin, 'insert into public.task_members (task_id, member_id) values ($1, $2)', [T.t1, p.id]);
+  const grid = await as(U.admin, 'select member_name, part_title, status from public.who_submitted() where member_id = $1 and task_id = $2 order by part_title', [p.id, T.t1]);
+  assert.deepEqual(grid.map(r => r.part_title + ':' + r.status), ['Part 1:missing', 'Part 2:pending']);
+  assert.ok((await as(U.admin, 'select status from public.admin_roster() where id = $1', [p.id]))[0].status === 'invited');
+  assert.equal((await as(U.m1, 'select 1 from public.member_list() where id = $1', [p.id])).length, 0);
+  // the admin records work that came in by email for them
+  await as(U.admin, "insert into public.submissions (part_id, member_id, text) values ($1, $2, 'received by email')", [P.p1, p.id]);
+  assert.equal((await as(U.admin, 'select status from public.who_submitted() where member_id = $1 and part_id = $2', [p.id, P.p1]))[0].status, 'late');
+}));
+test('I3 linking: the admin joins an invited name to a real join request; groups, tasks and work move over; the name row goes', () => withTx(async ({ as, root, refused }) => {
+  const p = await invite(as, U.admin, 'Ivy Invited');
+  await as(U.admin, 'insert into public.group_members (group_id, member_id, is_lead) values ($1, $2, false)', [G.g2, p.id]);
+  await as(U.admin, 'insert into public.task_members (task_id, member_id) values ($1, $2)', [T.t4, p.id]);
+  await as(U.admin, "insert into public.submissions (part_id, member_id, text) values ($1, $2, 'by email')", [P.p5, p.id]);
+  await refused(as(U.lead, 'select public.link_member($1, $2)', [p.id, U.pend]));
+  await refused(as(U.admin, 'select public.link_member($1, $2)', [U.m1, U.pend]));     // only an invited row can be linked
+  await as(U.admin, 'select public.link_member($1, $2)', [p.id, U.pend]);
+  const [m] = await root('select status, name from public.members where id = $1', [U.pend]);
+  assert.equal(m.status, 'active');
+  assert.equal((await root('select 1 from public.members where id = $1', [p.id])).length, 0);
+  assert.deepEqual((await root('select group_id from public.group_members where member_id = $1', [U.pend])).map(r => r.group_id).sort(), [G.g1, G.g2].sort());
+  assert.equal((await root('select 1 from public.task_members where member_id = $1 and task_id = $2', [U.pend, T.t4])).length, 1);
+  assert.equal((await root('select 1 from public.submissions where member_id = $1', [U.pend])).length, 1);
 }));

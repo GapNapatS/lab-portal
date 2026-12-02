@@ -159,7 +159,7 @@ async function viewTasks() {
   return S.taskView === 'mine' ? viewMine(document.getElementById('tv')) : viewWho(document.getElementById('tv'));
 }
 async function formLists() {
-  return Promise.all([sb.from('groups').select('*').order('name'), sb.from('members').select('id,name,status,role').eq('status', 'active').order('name')]).then(rs => rs.map(must));
+  return Promise.all([sb.from('groups').select('*').order('name'), sb.from('members').select('id,name,status,role').in('status', ['active', 'invited']).order('name')]).then(rs => rs.map(must));
 }
 
 // ---------- My tasks ----------
@@ -344,8 +344,10 @@ function taskForm(t, d, groups, people) {
   });
 }
 
-/// ---------- People: persistent right-side panel (VS Code-style collapse on desktop, drawer on phones) ----------
+//// ---------- People: Discord-style member list with roles; persistent right panel (VS Code-style collapse), drawer on phones ----------
 const phone = () => matchMedia('(max-width:720px)').matches;
+const ADMIN_COLOR = '#f0b232';
+const PALETTE = ['#5865f2', '#3ba55d', '#faa61a', '#ed4245', '#eb459e', '#9b59b6', '#1abc9c', '#e67e22', '#99aab5'];
 function panelPref() { try { return localStorage.getItem('peoplePanel') !== 'closed'; } catch { return true; } }
 function setPanelPref(open) { try { localStorage.setItem('peoplePanel', open ? 'open' : 'closed'); } catch {} }
 function setPeople(open) {
@@ -361,68 +363,114 @@ function initPeople() {
   setPeople(phone() ? false : panelPref());
   guard(renderPeople);
 }
+// Highest role decides where a person is listed and their name colour (Discord hoisting): Admin, then groups by name.
+function topRole(p, groups) {
+  if (p.is_admin) return { label: 'Admin', color: ADMIN_COLOR };
+  const g = groups.find(g => p.groups.some(x => x.group_id === g.id));
+  return g ? { label: g.name, color: g.color || '#99aab5', id: g.id } : null;
+}
 async function renderPeople() {
   const box = document.getElementById('people');
-  const [groups, gm, names] = await Promise.all([sb.from('groups').select('*').order('name'), sb.from('group_members').select('*'), sb.rpc('member_names')]).then(rs => rs.map(must));
+  const [groups, list] = await Promise.all([sb.from('groups').select('*').order('name'), sb.rpc('member_list')]).then(rs => rs.map(must));
   const roster = isAdmin() ? must(await sb.rpc('admin_roster')) : [];
-  const gmSeen = preview() ? gm.filter(r => S.viewAs.groups.includes(r.group_id)) : gm;
-  const P = S.people = { groups, gm: gmSeen, roster };
-  const active = isAdmin() ? roster.filter(r => r.status === 'active') : names.map(n => ({ ...n, role: n.id === S.user.id && !preview() ? S.me.role : 'member' }));
-  const pending = roster.filter(r => r.status === 'pending'), gone = roster.filter(r => r.status === 'removed');
-  const placed = new Set(), sections = [];
-  const admins = active.filter(p => p.role === 'admin'); admins.forEach(p => placed.add(p.id));
-  if (admins.length) sections.push(['Admin', admins]);
-  groups.forEach(g => { const list = active.filter(p => !placed.has(p.id) && P.gm.some(x => x.group_id === g.id && x.member_id === p.id));
-    list.forEach(p => placed.add(p.id)); if (list.length) sections.push([g.name, list]); });
-  const rest = active.filter(p => !placed.has(p.id)); if (rest.length) sections.push([isAdmin() ? 'No group' : 'Members', rest]);
-  const leadTag = (p) => P.gm.some(x => x.member_id === p.id && x.is_lead) ? '<span class="tag">lead</span>' : '';
-  const groupSel = (mid) => `<select class="approve-g" data-m="${mid}"><option value="">group…</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>`;
-  box.innerHTML = `<div class="people-head"><span>People — ${active.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
+  let people = list.map(p => ({ ...p, groups: p.groups || [] }));
+  if (preview()) people = people.map(p => ({ ...p, is_admin: p.id === S.user.id ? false : p.is_admin }));
+  const P = S.people = { groups, people, roster };
+  const pending = roster.filter(r => r.status === 'pending'), invited = roster.filter(r => r.status === 'invited'), gone = roster.filter(r => r.status === 'removed');
+  const sections = new Map([['admin', { label: 'Admin', color: ADMIN_COLOR, list: [] }], ...groups.map(g => [g.id, { label: g.name, color: g.color, list: [] }]), ['none', { label: 'Members', color: null, list: [] }]]);
+  people.forEach(p => { const t = topRole(p, groups); sections.get(t ? (t.id || 'admin') : 'none').list.push(p); });
+  const isLeadAny = (p) => p.groups.some(x => x.is_lead);
+  const row = (p) => { const t = topRole(p, groups);
+    return `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${esc(initials(p.name))}</span>
+      <span class="pname" style="${t ? `color:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
+  const linkOpts = invited.length ? `<option value="">New person</option>${invited.map(r => `<option value="${r.id}">This is ${esc(r.name)}</option>`).join('')}` : '';
+  box.innerHTML = `<div class="people-head"><span>People — ${people.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
     ${pending.length ? `<div class="role-head">Join requests — ${pending.length}</div>${pending.map(r => `<div class="req"><b>${esc(r.name)}</b><br><span class="dim">${esc(r.email)}</span>
-      <div class="row">${groupSel(r.id)}<button class="small primary" data-approve="${r.id}">Approve</button><button class="small" data-reject="${r.id}">✕</button></div></div>`).join('')}` : ''}
-    ${sections.map(([label, list]) => `<div class="role-head">${esc(label)} — ${list.length}</div>${list.map(p =>
-      `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${esc(initials(p.name))}</span>${esc(p.name)}${leadTag(p)}</button>`).join('')}`).join('')}
-    ${isAdmin() ? `<div class="role-head">Groups</div><div class="row"><input id="g-name" placeholder="New group"><button class="small" id="g-add" style="flex:0">Add</button></div>
-      ${gone.length ? `<details style="margin-top:10px"><summary class="dim">Access ended — ${gone.length}</summary>${gone.map(r => `<p>${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}</details>` : ''}` : ''}`;
+      ${linkOpts ? `<select class="link-to" data-m="${r.id}">${linkOpts}</select>` : ''}
+      <div class="row"><select class="approve-g" data-m="${r.id}"><option value="">No group</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>
+        <button class="small primary" data-approve="${r.id}">Approve</button><button class="small" data-reject="${r.id}" aria-label="Reject">✕</button></div></div>`).join('')}` : ''}
+    ${[...sections.values()].filter(s => s.list.length).map(s => `<div class="role-head">${s.color ? `<span class="dot" style="background:${s.color}"></span>` : ''}${esc(s.label)} — ${s.list.length}</div>${s.list.map(row).join('')}`).join('')}
+    ${invited.length ? `<div class="role-head">Invited, not joined yet — ${invited.length}</div>${invited.map(r => `<button class="person invited" data-invited="${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="pname">${esc(r.name)}</span></button>`).join('')}` : ''}
+    ${isAdmin() ? `<details class="roles-admin"><summary class="role-head">⚙ Roles and invites</summary>
+      ${groups.map(g => `<div class="role-edit"><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"></div>`).join('')}
+      <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
+      <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
+      ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</details>` : ''}`;
   document.getElementById('pp-x').onclick = () => setPeople(false);
-  const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await renderPeople(); };
+  const again = async () => { await renderPeople(); };
+  const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await again(); };
   box.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => guard(async () => {
-    const g = box.querySelector(`.approve-g[data-m="${b.dataset.approve}"]`).value;
-    if (g) must(await sb.from('group_members').insert({ group_id: g, member_id: b.dataset.approve }));
-    await setStatus(b.dataset.approve, 'active');
+    const id = b.dataset.approve, g = box.querySelector(`.approve-g[data-m="${id}"]`).value, link = box.querySelector(`.link-to[data-m="${id}"]`)?.value;
+    if (link) must(await sb.rpc('link_member', { invited: link, account: id }));
+    if (g) must(await sb.from('group_members').upsert({ group_id: g, member_id: id }, { onConflict: 'group_id,member_id', ignoreDuplicates: true }));
+    if (!link) await setStatus(id, 'active'); else await again();
+    if (S.tab === 'tasks') render();
   }));
   box.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => guard(async () => { if (confirm('Reject this request?')) await setStatus(b.dataset.reject, 'removed'); }));
   box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
-  box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => personCard(b.dataset.person, active));
-  if (isAdmin()) document.getElementById('g-add').onclick = () => guard(async () => {
+  box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => profileCard(b.dataset.person));
+  box.querySelectorAll('[data-invited]').forEach(b => b.onclick = () => invitedCard(b.dataset.invited));
+  if (!isAdmin()) return;
+  box.querySelectorAll('[data-gcolor]').forEach(i => i.onchange = () => guard(async () => { must(await sb.from('groups').update({ color: i.value }).eq('id', i.dataset.gcolor)); await again(); }));
+  box.querySelectorAll('[data-gname]').forEach(i => i.onchange = () => guard(async () => { const name = i.value.trim(); if (!name) return;
+    must(await sb.from('groups').update({ name }).eq('id', i.dataset.gname)); await again(); }));
+  document.getElementById('g-add').onclick = () => guard(async () => {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
-    must(await sb.from('groups').insert({ name })); await renderPeople();
+    must(await sb.from('groups').insert({ name })); await again();
   });
+  document.getElementById('i-add').onclick = () => guard(async () => {
+    const name = document.getElementById('i-name').value.trim(); if (!name) return;
+    must(await sb.from('members').insert({ name, status: 'invited' })); await again();
+  });
+  if (S.peopleRolesOpen) box.querySelector('.roles-admin').open = true;
+  box.querySelector('.roles-admin').ontoggle = (e) => { S.peopleRolesOpen = e.target.open; };
 }
-// Click a person: profile card; admins manage groups, lead and access here.
-function personCard(id, active) {
-  const P = S.people, p = active.find(x => x.id === id) || {}, r = P.roster.find(x => x.id === id);
-  const mine = P.gm.filter(x => x.member_id === id), gname = Object.fromEntries(P.groups.map(g => [g.id, g.name]));
-  dialog(`<div class="row" style="gap:12px;align-items:center"><span class="avatar" style="position:static;flex:0 0 auto;width:48px;height:48px;background:hsl(${hue(id)} 45% 45%)">${esc(initials(p.name))}</span>
-      <div style="flex:1"><h2 style="margin:0">${esc(p.name)}</h2>${r ? `<span class="dim">${esc(r.email)}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</span>` : ''}</div></div>
-    <p>${p.role === 'admin' ? '<span class="chip">admin</span>' : ''}${mine.map(x => `<span class="chip">${esc(gname[x.group_id])}${x.is_lead ? ' · lead' : ''}</span>`).join('') || (p.role === 'admin' ? '' : '<span class="dim">No group</span>')}</p>
-    ${isAdmin() ? `<div id="pc-admin">${mine.map(x => `<p class="row"><span>${esc(gname[x.group_id])}</span>
-        <button class="small" style="flex:0" data-lead="${x.group_id}|${!x.is_lead}">${x.is_lead ? 'Unmake lead' : 'Make lead'}</button>
-        <button class="small" style="flex:0" data-ungroup="${x.group_id}">Remove</button></p>`).join('')}
-      <p class="row"><select id="pc-add"><option value="">Add to group…</option>${P.groups.filter(g => !mine.some(x => x.group_id === g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></p>
-      ${p.role !== 'admin' ? '<p><button class="small" id="pc-end">End access</button></p>' : ''}</div>` : ''}`);
+// Discord-style profile pop-out: banner in the top role colour, roles as chips; the admin adds (＋) and removes (✕) roles here.
+function profileCard(id) {
+  const P = S.people, p = P.people.find(x => x.id === id); if (!p) return;
+  const r = P.roster.find(x => x.id === id), t = topRole(p, P.groups), gname = Object.fromEntries(P.groups.map(g => [g.id, g]));
+  const roles = [...(p.is_admin ? [{ k: 'admin', label: 'Admin', color: ADMIN_COLOR }] : []),
+    ...p.groups.map(x => ({ k: 'g:' + x.group_id, label: gname[x.group_id]?.name || 'group', color: gname[x.group_id]?.color })),
+    ...p.groups.filter(x => x.is_lead).map(x => ({ k: 'lead:' + x.group_id, label: '👑 Lead · ' + (gname[x.group_id]?.name || ''), color: gname[x.group_id]?.color }))];
+  const addable = isAdmin() ? [...(p.is_admin ? [] : [{ k: 'admin', label: 'Admin' }]),
+    ...P.groups.filter(g => !p.groups.some(x => x.group_id === g.id)).map(g => ({ k: 'g:' + g.id, label: g.name })),
+    ...p.groups.filter(x => !x.is_lead).map(x => ({ k: 'lead:' + x.group_id, label: '👑 Lead of ' + (gname[x.group_id]?.name || '') }))] : [];
+  dialog(`<div class="pop"><div class="pop-banner" style="background:${t ? t.color : 'var(--chip)'}"></div>
+      <span class="avatar pop-av" style="background:hsl(${hue(id)} 45% 45%)">${esc(initials(p.name))}</span>
+      <div class="pop-body"><h2>${esc(p.name)}</h2>${r ? `<p class="dim" style="margin:0">${esc(r.email || '')}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</p>` : ''}
+        <div class="role-head" style="margin-top:14px">Roles</div>
+        <div class="roles">${roles.map(x => `<span class="role-chip"><span class="dot" style="background:${x.color || '#99aab5'}"></span>${esc(x.label)}${isAdmin() ? `<button data-unrole="${x.k}" aria-label="Remove ${esc(x.label)}">✕</button>` : ''}</span>`).join('') || '<span class="dim">No roles</span>'}
+          ${addable.length ? `<span class="role-add"><select id="add-role" aria-label="Add a role"><option value="">＋</option>${addable.map(x => `<option value="${x.k}">${esc(x.label)}</option>`).join('')}</select></span>` : ''}</div>
+        ${isAdmin() && id !== S.user.id ? '<p style="margin-top:16px"><button class="small" id="pc-end">End access</button></p>' : ''}</div></div>`);
   if (!isAdmin()) return;
   const done = async () => { document.getElementById('dlg').close(); await renderPeople(); };
-  const root = document.getElementById('pc-admin');
-  root.querySelectorAll('[data-lead]').forEach(b => b.onclick = () => guard(async () => { const [g, v] = b.dataset.lead.split('|');
-    must(await sb.from('group_members').update({ is_lead: v === 'true' }).eq('group_id', g).eq('member_id', id)); await done(); }));
-  root.querySelectorAll('[data-ungroup]').forEach(b => b.onclick = () => guard(async () => {
-    must(await sb.from('group_members').delete().eq('group_id', b.dataset.ungroup).eq('member_id', id)); await done(); }));
-  document.getElementById('pc-add').onchange = (e) => e.target.value && guard(async () => {
-    must(await sb.from('group_members').insert({ group_id: e.target.value, member_id: id })); await done(); });
+  const apply = (k, on) => guard(async () => {
+    const [kind, gid] = k.split(':');
+    if (kind === 'admin') {
+      if (!on && id === S.user.id && !confirm('Remove your own Admin role? You will lose the admin screens.')) return;
+      if (on && !confirm(`Make ${p.name} an admin? Admins see and manage everything.`)) return;
+      must(await sb.from('members').update({ role: on ? 'admin' : 'member' }).eq('id', id));
+      if (id === S.user.id) { S.me.role = on ? 'admin' : 'member'; render(); }
+    } else if (kind === 'g') {
+      if (on) must(await sb.from('group_members').insert({ group_id: gid, member_id: id }));
+      else must(await sb.from('group_members').delete().eq('group_id', gid).eq('member_id', id));
+    } else must(await sb.from('group_members').update({ is_lead: on }).eq('group_id', gid).eq('member_id', id));
+    await done();
+  });
+  document.querySelectorAll('[data-unrole]').forEach(b => b.onclick = () => apply(b.dataset.unrole, false));
+  const add = document.getElementById('add-role'); if (add) add.onchange = () => add.value && apply(add.value, true);
   const end = document.getElementById('pc-end');
   if (end) end.onclick = () => guard(async () => { if (!confirm('End this member\'s access? Their work stays.')) return;
     must(await sb.from('members').update({ status: 'removed' }).eq('id', id)); await done(); });
+}
+function invitedCard(id) {
+  const r = S.people.roster.find(x => x.id === id); if (!r) return;
+  dialog(`<h2>${esc(r.name)}</h2><p class="dim">Invited, not joined yet. Give them tasks now; when they sign in and ask to join, pick "This is ${esc(r.name)}" on their request and everything moves to their account.</p>
+    <p><button class="small" id="inv-del">Remove from the list</button></p>`);
+  document.getElementById('inv-del').onclick = () => guard(async () => {
+    if (!confirm(`Remove ${r.name}? Their task assignments and recorded work go too.`)) return;
+    must(await sb.from('members').delete().eq('id', id)); document.getElementById('dlg').close(); await renderPeople();
+  });
 }
 
 // ---------- shared bits for M3 ----------
