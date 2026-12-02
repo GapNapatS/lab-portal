@@ -67,12 +67,13 @@ function joinForm() {
 
 // ---------- layout ----------
 function render() {
-  const tabs = [['mine', 'My tasks']];
+  if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
+  const tabs = [['mine', 'My tasks'], ['news', 'News'], ['files', 'Files'], ['chat', 'Chat']];
   if (isAdmin() || isLead()) tabs.push(['grid', 'Who submitted'], ['manage', 'Set tasks']);
   if (isAdmin()) tabs.push(['people', 'People']);
-  $app.innerHTML = (tabs.length > 1 ? `<nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
+  $app.innerHTML = `<nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>` + '<div id="view"><p class="dim">Loading…</p></div>';
   $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); });
-  guard(({ mine: viewMine, grid: viewGrid, manage: viewManage, people: viewPeople })[S.tab]);
+  guard(({ mine: viewMine, news: viewNews, files: viewFiles, chat: viewChat, grid: viewGrid, manage: viewManage, people: viewPeople })[S.tab]);
 }
 const $view = () => document.getElementById('view');
 
@@ -166,7 +167,7 @@ async function openSub(id) {
 // ---------- Who submitted (admin + leads) ----------
 async function viewGrid() {
   const rows = must(await sb.rpc('who_submitted'));
-  if (!rows.length) { $view().innerHTML = '<div class="card"><p>No open or closed tasks yet.</p></div>'; return; }
+  if (!rows.length) { $view().innerHTML = '<div class="card"><p>Nothing to show yet: the grid lists members (admins are left out) against open or closed tasks.</p></div>'; return; }
   const byTask = {};
   rows.forEach(r => { (byTask[r.task_id] ||= { title: r.task_title, parts: new Map(), members: new Map(), cells: {} });
     const t = byTask[r.task_id]; t.parts.set(r.part_id, r); t.members.set(r.member_id, r.member_name); t.cells[r.part_id + '|' + r.member_id] = r; });
@@ -298,6 +299,124 @@ async function viewPeople() {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
     must(await sb.from('groups').insert({ name })); render();
   });
+}
+
+// ---------- shared bits for M3 ----------
+async function lookups() {
+  const [groups, names] = await Promise.all([sb.from('groups').select('id,name').order('name'), sb.rpc('member_names')]).then(rs => rs.map(must));
+  return { gname: Object.fromEntries(groups.map(g => [g.id, g.name])), groups, name: Object.fromEntries(names.map(n => [n.id, n.name])) };
+}
+// Where I may post: admin = whole lab + every group; lead = groups they lead.
+const targetSelect = (id, groups) => `<select id="${id}">${isAdmin() ? '<option value="">Whole lab</option>' : ''}${groups.filter(g => isAdmin() || S.leadOf.includes(g.id)).map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>`;
+const scopeChip = (gid, L) => `<span class="chip">${gid ? esc(L.gname[gid] || 'group') : 'whole lab'}</span>`;
+const safeExt = (n) => ((/\.[A-Za-z0-9]{1,6}$/.exec(n) || [''])[0]).toLowerCase();
+async function download(bucket, path, name) {
+  const u = must(await sb.storage.from(bucket).createSignedUrl(path, 300, { download: name || true }));
+  location.href = u.signedUrl;
+}
+
+// ---------- News ----------
+async function viewNews() {
+  const L = await lookups();
+  const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100));
+  const canPost = isAdmin() || isLead();
+  $view().innerHTML = (canPost ? `<div class="card"><h2>Post an announcement</h2>
+      <label>Title</label><input id="n-title" maxlength="120"><label>Message</label><textarea id="n-body"></textarea>
+      <label>For</label>${targetSelect('n-to', L.groups)}<p><button class="primary" id="n-post">Post</button></p></div>` : '') +
+    (items.length ? items.map(a => `<div class="card"><h2>${esc(a.title)}</h2><p class="dim">${scopeChip(a.group_id, L)}${esc(L.name[a.author_id] || '')} · ${fmt(a.created_at)}</p>
+      ${a.body ? `<pre class="text">${esc(a.body)}</pre>` : ''}${isAdmin() || a.author_id === S.user.id ? `<button class="small" data-del-news="${a.id}">Delete</button>` : ''}</div>`).join('')
+      : '<div class="card"><p class="dim">No announcements yet.</p></div>');
+  if (canPost) document.getElementById('n-post').onclick = () => guard(async () => {
+    const title = document.getElementById('n-title').value.trim(); if (!title) throw new Error('Give it a title.');
+    must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(), group_id: document.getElementById('n-to').value || null }));
+    flash('Posted ✅'); render();
+  });
+  $view().querySelectorAll('[data-del-news]').forEach(b => b.onclick = () => guard(async () => {
+    if (!confirm('Delete this announcement?')) return;
+    must(await sb.from('announcements').delete().eq('id', b.dataset.delNews)); render();
+  }));
+}
+
+// ---------- Files library ----------
+async function viewFiles() {
+  const L = await lookups();
+  const files = must(await sb.from('library_files').select('*').order('created_at', { ascending: false }));
+  const canAdd = isAdmin() || isLead();
+  $view().innerHTML = (canAdd ? `<div class="card"><h2>Add a file</h2>
+      <label>Title</label><input id="l-title" maxlength="160"><label>Note (optional)</label><input id="l-note" maxlength="2000">
+      <label>For</label>${targetSelect('l-to', L.groups)}<label>File (up to 20 MB)</label><input type="file" id="l-file">
+      <p><button class="primary" id="l-add">Upload</button></p></div>` : '') +
+    `<div class="card"><h2>Shared files</h2>${files.length ? `<ul class="list">${files.map(f => `<li><a href="#" data-dl="${f.id}">${esc(f.title)}</a> ${scopeChip(f.group_id, L)}
+      <span class="dim">${esc(L.name[f.uploaded_by] || '')} · ${fmt(f.created_at)}${f.note ? ' · ' + esc(f.note) : ''}</span>
+      ${isAdmin() || f.uploaded_by === S.user.id ? ` <a href="#" data-del-file="${f.id}" class="dim">remove</a>` : ''}</li>`).join('')}</ul>` : '<p class="dim">No files yet.</p>'}</div>`;
+  $view().querySelectorAll('[data-dl]').forEach(a => a.onclick = (e) => { e.preventDefault(); const f = files.find(x => x.id === a.dataset.dl); guard(() => download('library', f.file_path, f.file_name)); });
+  $view().querySelectorAll('[data-del-file]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(async () => {
+    const f = files.find(x => x.id === a.dataset.delFile); if (!confirm(`Remove "${f.title}"?`)) return;
+    must(await sb.from('library_files').delete().eq('id', f.id));
+    await sb.storage.from('library').remove([f.file_path]); render(); }); });
+  if (canAdd) document.getElementById('l-add').onclick = () => guard(async () => {
+    const title = document.getElementById('l-title').value.trim(), file = document.getElementById('l-file').files[0], gid = document.getElementById('l-to').value || null;
+    if (!title || !file) throw new Error('Add a title and choose a file.');
+    if (file.size > MAX) throw new Error('File is over 20 MB. Share a Drive link in an announcement instead.');
+    const key = `${gid || 'lab'}/${Date.now()}${safeExt(file.name)}`;
+    must(await sb.storage.from('library').upload(key, file, { contentType: file.type || 'application/octet-stream' }));
+    must(await sb.from('library_files').insert({ title, note: document.getElementById('l-note').value.trim() || null, file_path: key, file_name: file.name, file_size: file.size, group_id: gid }));
+    flash('Uploaded ✅'); render();
+  });
+}
+
+// ---------- Chat (channels, live) ----------
+async function viewChat() {
+  const L = await lookups();
+  const chans = must(await sb.from('channels').select('*').order('name'));
+  if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
+  $view().innerHTML = `<div class="row" style="margin-bottom:12px">${chans.map(c => `<button class="small ${c.id === S.chan ? 'primary' : ''}" data-chan="${c.id}" style="flex:0 0 auto"># ${esc(c.name)}</button>`).join('') || '<p class="dim">No channels yet.</p>'}</div>
+    ${isAdmin() ? `<details class="card"><summary>New channel</summary><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. ra-chat">
+      <label>Who's in it</label><select id="c-to"><option value="">Whole lab</option>${L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
+      <p><button class="primary" id="c-add">Create</button></p></details>` : ''}
+    ${S.chan ? `<div class="card"><p class="dim">${scopeChip(chans.find(c => c.id === S.chan).group_id, L)}Gap can read every group channel.</p><div id="msgs" class="msgs"></div>
+      <div class="row" style="margin-top:10px"><textarea id="m-body" placeholder="Write a message (Enter sends, Shift+Enter for a new line)" style="min-height:60px"></textarea></div>
+      <div class="row"><input type="file" id="m-file"><button class="primary" id="m-send" style="flex:0">Send</button></div></div>` : ''}`;
+  $view().querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; render(); });
+  if (isAdmin()) document.getElementById('c-add').onclick = () => guard(async () => {
+    const name = document.getElementById('c-name').value.trim().toLowerCase().replace(/\s+/g, '-'); if (!name) throw new Error('Name the channel.');
+    const c = must(await sb.from('channels').insert({ name, group_id: document.getElementById('c-to').value || null }).select('id').single());
+    S.chan = c.id; render();
+  });
+  if (!S.chan) return;
+  const box = document.getElementById('msgs');
+  const msgHtml = (m) => `<div class="msg-row" data-mid="${m.id}"><b>${esc(L.name[m.author_id] || '?')}</b> <span class="dim">${fmt(m.created_at)}</span>
+    ${isAdmin() || m.author_id === S.user.id ? `<a href="#" class="dim" data-del-msg="${m.id}">delete</a>` : ''}
+    ${m.body ? `<div class="msg-body">${esc(m.body)}</div>` : ''}${m.file_path ? `<div><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}</div>`;
+  const wire = () => {
+    box.querySelectorAll('[data-mfile]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(() => download('chat', a.dataset.mfile, a.dataset.mname)); });
+    box.querySelectorAll('[data-del-msg]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(async () => {
+      if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', a.dataset.delMsg)); a.closest('.msg-row').remove(); }); });
+  };
+  const add = (m) => { if (box.querySelector(`[data-mid="${m.id}"]`)) return; box.querySelector('p.dim')?.remove(); box.insertAdjacentHTML('beforeend', msgHtml(m)); wire(); box.scrollTop = box.scrollHeight; };
+  const msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100));
+  box.innerHTML = msgs.length ? '' : '<p class="dim">No messages yet. Say hello.</p>';
+  msgs.reverse().forEach(add);
+  // live: the database only sends messages this person is allowed to read
+  S.rt = sb.channel('chat-' + S.chan).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'channel_id=eq.' + S.chan }, (p) => add(p.new)).subscribe();
+  const send = document.getElementById('m-send');
+  send.onclick = () => guard(async () => {
+    const body = document.getElementById('m-body').value.trim(), file = document.getElementById('m-file').files[0];
+    if (!body && !file) return;
+    if (file && file.size > MAX) throw new Error('File is over 20 MB.');
+    send.disabled = true;
+    try {
+      const row = { channel_id: S.chan, body: body || null };
+      if (file) {
+        const key = `${S.chan}/${S.user.id}/${Date.now()}${safeExt(file.name)}`;
+        must(await sb.storage.from('chat').upload(key, file, { contentType: file.type || 'application/octet-stream' }));
+        Object.assign(row, { file_path: key, file_name: file.name });
+      }
+      add(must(await sb.from('messages').insert(row).select('*').single()));
+      document.getElementById('m-body').value = ''; document.getElementById('m-file').value = '';
+    } finally { send.disabled = false; }
+  });
+  document.getElementById('m-body').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } };
 }
 
 // ---------- boot ----------

@@ -42,3 +42,6 @@ pre.text{white-space:pre-wrap;font:inherit;background:var(--bg);padding:10px;bor
 .center button{width:100%;margin:6px 0}
 footer{max-width:960px;margin:0 auto;padding:16px;font-size:.85rem;color:var(--dim)}
 footer a{color:var(--dim)}
+.msgs{max-height:55vh;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.msg-row{font-size:.95rem}.msg-body{white-space:pre-wrap;word-break:break-word}
+details.card summary{cursor:pointer}
