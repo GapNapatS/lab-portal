@@ -1163,6 +1163,9 @@ async function viewChat() {
     mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null, imgs: {}, more: false, typing: {}, files: {}, links: {} };
   C.files = Object.fromEntries(must(await sb.from('library_files').select('id,title,group_id,folder_id')).map(f => [f.id, f]));
   C.links = Object.fromEntries(Object.values(C.files).map(f => [f.title, f.id]));
+  C.emo = Object.fromEntries(((await sb.from('custom_emoji').select('name,path,created_by')).data || []).map(e => [e.name, e]));   // an app update before the database update just shows no custom emoji   // lab custom emoji, used as :name:
+  C.emoUrl = {}; C.polls = {};
+  C.myGroups = preview() ? S.viewAs.groups : must(await sb.from('group_members').select('group_id').eq('member_id', S.user.id)).map(r => r.group_id);
   const fbGroup = C.fb = L.groups.find(g => g.name === 'Beta testing' && seesGroup(g.id)) || null;   // bugs and suggestions list lives in the Beta testing group
   if (!(S.chan === 'fb' && fbGroup) && (!S.chan || !chans.some(c => c.id === S.chan))) S.chan = chans[0]?.id || null;
   // phones show either the channel list or one channel (Discord mobile); the list alone opens nothing and marks nothing read
@@ -1174,10 +1177,11 @@ async function viewChat() {
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
-        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages in this website is not private, please move to a different app for a private conversation.</span>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel" style="margin-left:auto">⚙</button>' : ''}</div>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages in this website is not private, please move to a different app for a private conversation.</span><button class="small" id="pins" title="Pinned messages" style="margin-left:auto">📌 Pinned</button>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel">⚙</button>' : ''}</div>
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
-        <div class="comp-row"><label class="attach" title="Attach a file">＋<input type="file" id="m-file" hidden></label>
+        <div id="plus-menu" class="plus-menu" hidden><button type="button" data-plus="file">📎 Attach a file</button><button type="button" data-plus="poll">📊 Create a poll</button></div>
+        <div class="comp-row"><button class="attach" id="m-plus" type="button" title="Attach a file, create a poll">＋</button><input type="file" id="m-file" hidden>
           <button class="attach" id="m-link" title="Link a file from Files" type="button">🔗</button><button class="attach" id="m-emoji" title="Emoji" type="button">😊</button>
           <textarea id="m-body" rows="1" placeholder="Message #${esc(chans.find(c => c.id === S.chan).name)}"></textarea>
           <button class="primary" id="m-send">Send</button></div><div id="m-filename" class="dim"></div><div id="typing" class="dim small-note"></div><div id="emoji-pop" class="emoji-pop" hidden></div></div>`
@@ -1194,6 +1198,8 @@ async function viewChat() {
       C.rx = C.rx.filter(x => !(x.message_id === r.message_id && x.member_id === r.member_id && x.emoji === r.emoji));
       if (p.eventType === 'INSERT') C.rx.push(r);
       renderMsgs(); })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'polls' }, (p) => {   // a vote or a close: refetch the bars
+      const e = Object.values(C.polls).find(x => x.poll.id === p.new.id); if (e) refreshPoll(p.new.message_id).then(() => renderMsgs()).catch(() => {}); })
     .subscribe();
   if (!S.chan || C.listOnly) return;
   document.getElementById('back').onclick = () => { S.chatPane = 'list'; render(); };
@@ -1203,6 +1209,8 @@ async function viewChat() {
   C.msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100)).reverse();
   C.rx = C.msgs.length ? must(await sb.from('message_reactions').select('*').in('message_id', C.msgs.map(m => m.id))) : [];
   C.more = C.msgs.length >= 100;
+  await loadPolls(C.msgs).catch(() => {});
+  await loadEmojiUrls().catch(() => {});
   renderMsgs(true);
   markRead();
   bindChat();
@@ -1260,15 +1268,27 @@ async function channelForm(ch) {
 // Mentions are stored as <@member id> (as Discord does) and typed as @Full Name.
 const showMentions = (body, L) => esc(body)
   .replace(/&lt;@everyone&gt;/g, '<span class="mention me">@everyone</span>')
+  .replace(/&lt;@&amp;([0-9a-f-]{36}|admins)&gt;/g, (_, id) => `<span class="mention role ${rolePingsMe(id) ? 'me' : ''}">@${esc(roleName(id))}</span>`)
   .replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`)
   .replace(/&lt;#c:([0-9a-f-]{36})&gt;/g, (_, id) => { const c = S.chat?.chans?.find(x => x.id === id); return c ? `<a href="#" class="flink" data-cid="${id}" title="Go to channel">#${esc(c.name)}</a>` : '<span class="dim">#private-channel</span>'; })
   .replace(/&lt;#f:([0-9a-f-]{36})&gt;/g, (_, id) => `<a href="#" class="flink" data-fid="${id}" title="Open in Files">📎 ${esc(S.chat?.files?.[id]?.title || 'a file')}</a>`)
-  .replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer" class="ext">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)} ↗</a>`);
-const toTyped = (body, L) => (body || '').replace(/<@everyone>/g, '@everyone').replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'))
+  .replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer" class="ext">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)} ↗</a>`)
+  .replace(/:([a-z0-9_]{2,12}):/g, (all, n) => S.chat?.emo?.[n] ? emojiHtml(all) : all);
+// Roles are groups (<@&group id>) plus "admins". Custom emoji are :name: (a small picture from the lab's shared library).
+const roleName = (id) => id === 'admins' ? 'admins' : (S.chat?.L?.groups?.find(g => g.id === id)?.name || 'group');
+const rolePingsMe = (id) => id === 'admins' ? isAdmin() : (S.chat?.myGroups || []).includes(id);
+const pingsMe = (body) => { const b = body || ''; return b.includes(`<@${S.user.id}>`) || b.includes('<@everyone>') || [...b.matchAll(/<@&([0-9a-f-]{36}|admins)>/g)].some(x => rolePingsMe(x[1])); };
+const emojiHtml = (e) => /^:[a-z0-9_]{2,12}:$/.test(e) && S.chat?.emo?.[e.slice(1, -1)] ? `<img class="cemo" data-emo="${e.slice(1, -1)}" alt="${esc(e)}" title="${esc(e)}"${S.chat.emoUrl[S.chat.emo[e.slice(1, -1)].path] ? ` src="${S.chat.emoUrl[S.chat.emo[e.slice(1, -1)].path]}"` : ''}>` : esc(e);
+async function loadEmojiUrls() {
+  const C = S.chat, need = Object.values(C.emo).map(e => e.path).filter(p => !C.emoUrl[p]); if (!need.length) return;
+  ((await sb.storage.from('emoji').createSignedUrls(need, 3600)).data || []).forEach(u => { if (u.signedUrl) C.emoUrl[u.path] = u.signedUrl; });
+}
+const fillEmoji = (root) => (root || document).querySelectorAll('img[data-emo]').forEach(i => { const e = S.chat?.emo?.[i.dataset.emo], u = e && S.chat.emoUrl[e.path]; if (u && i.getAttribute('src') !== u) i.src = u; });
+const toTyped = (body, L) => (body || '').replace(/<@everyone>/g, '@everyone').replace(/<@&([0-9a-f-]{36}|admins)>/g, (_, id) => '@' + roleName(id)).replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'))
   .replace(/<#f:([0-9a-f-]{36})>/g, (_, id) => '📎 ' + (S.chat?.files?.[id]?.title || 'file'))
   .replace(/<#c:([0-9a-f-]{36})>/g, (_, id) => '#' + (S.chat?.chans?.find(x => x.id === id)?.name || 'channel'));
 function toStored(text, L) {
-  const names = Object.entries(L.name).sort((a, b) => b[1].length - a[1].length);
+  const names = [...Object.entries(L.name), ...(L.groups || []).map(g => ['&' + g.id, g.name]), ['&admins', 'admins']].sort((a, b) => b[1].length - a[1].length);
   if (isAdmin()) text = text.split('@everyone').join('<@everyone>');
   for (const [id, n] of names) text = text.split('@' + n).join(`<@${id}>`);
   for (const c of [...(S.chat?.chans || [])].sort((a, b) => b.name.length - a.name.length))
@@ -1316,7 +1336,7 @@ function renderMsgs(toBottom) {
   } else html = build(C.msgs);
   box.innerHTML = (C.more ? '<div class="older"><button class="small" id="older">Load older messages</button></div>' : '') + (html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>');
   const hd = box.querySelector('details.hist'); if (hd) hd.ontoggle = () => { C.histOpen = hd.open; };
-  fillImages().catch(() => {});
+  fillImages().catch(() => {}); fillEmoji(box);
   if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) { nw.scrollIntoView({ block: 'center' }); C.stick = false; } else { box.scrollTop = box.scrollHeight; C.stick = true; } }
   else if (nearBottom) { box.scrollTop = box.scrollHeight; C.stick = true; }
   if (C.editing) { const t = document.getElementById('edit-box'); if (t) { if (typeof draft === 'string') t.value = draft; t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
@@ -1325,21 +1345,23 @@ function msgHtml(m, compact, L) {
   const C = S.chat, name = L.name[m.author_id] || 'Former member', own = m.author_id === S.user.id;
   const ref = m.reply_to && C.msgs.find(x => x.id === m.reply_to);
   const rx = {}; C.rx.filter(r => r.message_id === m.id).forEach(r => (rx[r.emoji] = rx[r.emoji] || []).push(r.member_id));
-  const mentionsMe = (m.body || '').includes(`<@${S.user.id}>`) || (m.body || '').includes('<@everyone>') || (ref && ref.author_id === S.user.id && !own);
+  const mentionsMe = pingsMe(m.body) || (ref && ref.author_id === S.user.id && !own);
   const body = C.editing === m.id
     ? `<textarea id="edit-box" class="edit-box">${esc(toTyped(m.body, L))}</textarea><div class="row" style="margin-top:4px;align-items:center"><button class="small primary" data-act="editsave" style="flex:0">Save</button><button class="small" data-act="editcancel" style="flex:0">Cancel</button><span class="dim small-note">Enter to save</span></div>`
+    : C.polls[m.id] ? pollHtml(C.polls[m.id])
     : `${m.body ? showMentions(m.body, L) : ''}${m.edited_at ? ' <span class="dim edited">(edited)</span>' : ''}`;
-  return `<div class="m ${compact ? 'compact' : ''} ${m.reply_to ? 'has-ref' : ''} ${mentionsMe ? 'mentioned' : ''}" data-mid="${m.id}">
+  return `<div class="m ${compact ? 'compact' : ''} ${m.pinned_at ? 'pinned' : ''} ${m.reply_to ? 'has-ref' : ''} ${mentionsMe ? 'mentioned' : ''}" data-mid="${m.id}">
     ${m.reply_to ? `<div class="reply-ref" data-jump="${m.reply_to}">↱ ${ref ? `<b>@${esc(L.name[ref.author_id] || '?')}</b> ${esc(toTyped(ref.body, L).slice(0, 90)) || '📎 file'}` : '<i>an earlier message</i>'}</div>` : ''}
     ${compact ? `<span class="hover-time">${hhmm(m.created_at)}</span>`
       : `<span class="avatar" style="background:hsl(${hue(m.author_id)} 45% 45%)">${avInner(m.author_id, name)}</span>
          <div class="m-head"><b>${esc(name)}</b> <span class="dim time">${fmt(m.created_at)}</span></div>`}
+    ${m.pinned_at ? `<div class="pin-tag">📌 Pinned${m.pinned_by && L.name[m.pinned_by] ? ' by ' + esc(L.name[m.pinned_by]) : ''}</div>` : ''}
     <div class="m-body">${body}</div>
     ${m.file_path && IMG_RE.test(m.file_name || m.file_path) ? `<img class="m-img" data-mimg="${esc(m.file_path)}" alt="${esc(m.file_name || 'image')}">` : ''}
     ${m.file_path ? `<div class="m-file"><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}
-    ${Object.keys(rx).length ? `<div class="rx">${Object.entries(rx).map(([e, who]) => `<button class="rx-chip ${who.includes(S.user.id) ? 'on' : ''}" data-rx="${esc(e)}" title="${esc(who.map(w => L.name[w] || '?').join(', '))}">${esc(e)} ${who.length}</button>`).join('')}</div>` : ''}
+    ${Object.keys(rx).length ? `<div class="rx">${Object.entries(rx).map(([e, who]) => `<button class="rx-chip ${who.includes(S.user.id) ? 'on' : ''}" data-rx="${esc(e)}" title="${esc(who.map(w => L.name[w] || '?').join(', '))}">${emojiHtml(e)} ${who.length}</button>`).join('')}</div>` : ''}
     <div class="m-actions"><button data-act="react" title="Add reaction">😊</button><button data-act="reply" title="Reply">↩</button>${m.reply_to || C.msgs.some(x => x.reply_to === m.id) ? '<button data-act="thread" title="Open the thread">🧵</button>' : ''}
-      ${own ? '<button data-act="edit" title="Edit">✏️</button>' : ''}${own || isAdmin() ? '<button data-act="del" title="Delete">🗑</button>' : ''}</div>
+      ${isAdmin() || isLead() ? `<button data-act="pin" title="${m.pinned_at ? 'Unpin' : 'Pin'}">📌</button>` : ''}${own && !C.polls[m.id] ? '<button data-act="edit" title="Edit">✏️</button>' : ''}${own || isAdmin() ? '<button data-act="del" title="Delete">🗑</button>' : ''}</div>
   </div>`;
 }
 
@@ -1348,9 +1370,10 @@ function onNewMessage(m) {
   if (m.channel_id === S.chan && !C.listOnly) {
     if (C.msgs.some(x => x.id === m.id)) return;
     C.msgs.push(m); renderMsgs(); markRead();
+    if ((m.body || '').startsWith('📊 ')) loadPolls([m]).then(() => renderMsgs()).catch(() => {});
   } else if (m.author_id !== S.user.id && C.chans.some(c => c.id === m.channel_id)) {
     const u = C.unread[m.channel_id] = C.unread[m.channel_id] || { n: 0, m: 0 };
-    u.n++; if ((m.body || '').includes(`<@${S.user.id}>`) || (m.body || '').includes('<@everyone>') || (m.reply_to && S.chat.mine?.has(m.reply_to))) u.m++;
+    u.n++; if (pingsMe(m.body) || (m.reply_to && S.chat.mine?.has(m.reply_to))) u.m++;
     renderSide();
   }
 }
@@ -1418,9 +1441,113 @@ async function loadOlder() {
   const C = S.chat, box = document.getElementById('msgs'); if (!C.msgs.length) return;
   const got = must(await sb.from('messages').select('*').eq('channel_id', S.chan).lt('created_at', C.msgs[0].created_at).order('created_at', { ascending: false }).limit(100)).reverse();
   C.more = got.length >= 100;
-  if (got.length) { C.rx.push(...must(await sb.from('message_reactions').select('*').in('message_id', got.map(m => m.id)))); C.msgs = [...got, ...C.msgs]; }
+  if (got.length) { C.rx.push(...must(await sb.from('message_reactions').select('*').in('message_id', got.map(m => m.id)))); C.msgs = [...got, ...C.msgs]; await loadPolls(got).catch(() => {}); }
   const h = box.scrollHeight, t = box.scrollTop; renderMsgs(false); box.scrollTop = box.scrollHeight - h + t;
 }
+// ---------- Polls (a poll rides on a chat message that starts with 📊; votes and names come from database functions) ----------
+async function loadPolls(msgs) {
+  const C = S.chat, ids = msgs.filter(m => (m.body || '').startsWith('📊 ')).map(m => m.id); if (!ids.length) return;
+  const polls = must(await sb.from('polls').select('*').in('message_id', ids)); if (!polls.length) return;
+  const pid = polls.map(p => p.id);
+  const [opts, mine, res] = await Promise.all([sb.from('poll_options').select('*').in('poll_id', pid).order('pos'), sb.from('poll_votes').select('poll_id,option_id').in('poll_id', pid),
+    Promise.all(pid.map(id => sb.rpc('poll_results', { pid: id })))]);
+  must(opts); must(mine);
+  polls.forEach((p, i) => {
+    const r = must(res[i]);
+    C.polls[p.message_id] = { poll: p, opts: must(opts).filter(o => o.poll_id === p.id), res: Object.fromEntries(r.map(x => [x.option_id, { n: +x.votes, who: x.voters }])),
+      mine: new Set(must(mine).filter(v => v.poll_id === p.id).map(v => v.option_id)) };
+  });
+}
+const refreshPoll = (mid) => loadPolls([{ id: mid, body: '📊 ' }]);
+function pollHtml(e) {
+  const p = e.poll, L = S.chat.L, closed = p.closes_at && new Date(p.closes_at) <= Date.now();
+  const tot = e.opts.reduce((a, o) => a + (e.res[o.id]?.n || 0), 0), top = Math.max(1, ...e.opts.map(o => e.res[o.id]?.n || 0));
+  const meta = [p.multi ? 'pick several' : 'pick one', p.anonymous ? 'anonymous' : 'names shown', closed ? 'closed' : (p.closes_at ? 'closes ' + fmt(p.closes_at) : 'open')].join(' · ');
+  return `<div class="poll ${closed ? 'closed' : ''}"><div class="poll-q">📊 ${esc(p.question)}</div><div class="dim small-note">${esc(meta)}</div>
+    ${e.opts.map(o => { const r = e.res[o.id] || { n: 0, who: [] }, w = p.multi ? r.n / top * 100 : (tot ? r.n / tot * 100 : 0);
+      return `<button class="poll-opt ${e.mine.has(o.id) ? 'on' : ''}" data-popt="${o.id}" ${closed ? 'disabled' : ''}><span class="bar" style="width:${w}%"></span>
+        <span class="lbl">${e.mine.has(o.id) ? '✓ ' : ''}${esc(o.label)}</span><span class="cnt">${r.n}${!p.multi && tot ? ' · ' + Math.round(r.n / tot * 100) + '%' : ''}</span></button>
+        ${!p.anonymous && r.who && r.who.length ? `<div class="voters dim small-note">${esc(r.who.map(w => L.name[w] || '?').join(', '))}</div>` : ''}`; }).join('')}
+    <div class="dim small-note">${tot} vote${tot === 1 ? '' : 's'}${!closed && (p.created_by === S.user.id || isAdmin()) ? ' · <button class="small" data-act="closepoll">Close poll</button>' : ''}</div></div>`;
+}
+async function votePoll(mid, opt) {
+  const C = S.chat, e = C.polls[mid]; if (!e) return;
+  if (e.poll.closes_at && new Date(e.poll.closes_at) <= Date.now()) return flash('This poll is closed.', true);
+  const cur = new Set(e.mine); if (e.poll.multi) { cur.has(opt) ? cur.delete(opt) : cur.add(opt); } else { const had = cur.has(opt); cur.clear(); if (!had) cur.add(opt); }
+  must(await sb.rpc('cast_vote', { pid: e.poll.id, picks: [...cur] }));
+  await refreshPoll(mid); renderMsgs();
+}
+function pollForm() {
+  const C = S.chat;
+  dialog(`<h2>Create a poll</h2><label>Question</label><input id="pl-q" maxlength="300" placeholder="e.g. Which day for the lab meeting?">
+    <label>Choices (2 to 10)</label><div id="pl-opts">${[1, 2, 3].map(() => '<input class="pl-opt" maxlength="100" placeholder="Choice">').join('')}</div>
+    <p><button class="small" id="pl-more" type="button">＋ Add a choice</button></p>
+    <label style="color:inherit"><input type="checkbox" id="pl-multi" style="width:auto"> People can pick more than one choice</label>
+    <label style="color:inherit"><input type="checkbox" id="pl-anon" style="width:auto"> Anonymous (nobody sees who voted for what)</label>
+    <label>Closing time (optional)</label><input type="datetime-local" id="pl-close">
+    <p><button class="primary" id="pl-go">Post the poll</button></p>`);
+  document.getElementById('pl-more').onclick = () => { const box = document.getElementById('pl-opts'); if (box.children.length < 10) box.insertAdjacentHTML('beforeend', '<input class="pl-opt" maxlength="100" placeholder="Choice">'); };
+  document.getElementById('pl-go').onclick = () => guard(async () => {
+    const q = document.getElementById('pl-q').value.trim(), opts = [...document.querySelectorAll('.pl-opt')].map(i => i.value.trim()).filter(Boolean), cl = document.getElementById('pl-close').value;
+    if (!q) throw new Error('Write the question.'); if (opts.length < 2) throw new Error('Give at least two choices.');
+    if (cl && new Date(cl) <= Date.now()) throw new Error('The closing time must be in the future.');
+    const mid = must(await sb.rpc('create_poll', { ch: S.chan, question: q, options: opts, multi: document.getElementById('pl-multi').checked,
+      anon: document.getElementById('pl-anon').checked, closes: cl ? new Date(cl).toISOString() : null }));
+    document.getElementById('dlg').close();
+    const m = must(await sb.from('messages').select('*').eq('id', mid).single());
+    if (!C.msgs.some(x => x.id === m.id)) C.msgs.push(m);
+    C.mine.add(m.id); await loadPolls([m]); renderMsgs(true);
+  });
+}
+
+// ---------- Pinned messages ----------
+async function pinsDialog() {
+  const C = S.chat, rows = must(await sb.from('messages').select('*').eq('channel_id', S.chan).not('pinned_at', 'is', null).order('pinned_at', { ascending: false }));
+  dialog(`<h2>📌 Pinned messages</h2>${rows.length ? `<div class="pin-list">${rows.map(m => `<button class="ms-hit" data-pj="${m.id}"><span class="dim">${esc(C.L.name[m.author_id] || 'Former member')} · ${fmt(m.created_at)}</span><br>${esc((toTyped(m.body, C.L) || '📎 ' + (m.file_name || 'file')).slice(0, 160))}</button>`).join('')}</div>`
+    : `<p class="dim">Nothing pinned in this channel yet. ${isAdmin() || isLead() ? 'Hover a message and tap 📌.' : 'Admins and group leads can pin.'}</p>`}`);
+  const list = document.querySelector('.pin-list'); if (list) list.onclick = (e) => { const b = e.target.closest('[data-pj]'); if (!b) return; document.getElementById('dlg').close(); guard(() => jumpTo(b.dataset.pj)); };
+}
+async function jumpTo(mid) {
+  const C = S.chat;
+  for (let i = 0; i < 30 && !C.msgs.some(m => m.id === mid) && C.more; i++) await loadOlder();
+  S.flashMsg = mid; flashPending();
+}
+
+// ---------- Emoji: a bigger set, plus the lab's own pictures (one shared library; a picture becomes :name:) ----------
+const EMOJI_SETS = { 'Faces': '😀 😃 😄 😁 😆 😅 😂 🤣 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤔 🤨 😐 😑 😶 🙄 😏 😬 😌 😔 😴 🤤 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😨 😰 😢 😭 😱 😖 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 💀 🤡 👻 👽 🤖',
+  'Hands and people': '👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐 🖖 👋 🤝 🙏 👏 🙌 👐 🤲 💪 ✍️ 🧠 👀 👂 👃 🤷 🙋 🙇 🤦',
+  'Hearts and symbols': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ❣️ 💕 💖 💯 💢 💥 💫 💦 💤 ✨ ⭐ 🌟 🔥 ⚡ 🎉 🎊 🏆 🥇 ✅ ☑️ ✔️ ❌ ❎ ⚠️ ❓ ❗ ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔔 🔕 💡 📌 📍',
+  'Animals and food': '🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🦆 🦉 🐢 🐍 🐙 🐬 🐳 🦋 🐝 🌸 🌻 🌲 🍎 🍌 🍉 🍓 🍕 🍔 🍟 🌮 🍜 🍣 🍰 🍪 🍩 🍫 ☕ 🍵 🍺 🍷',
+  'Things and places': '📎 📝 📅 📆 ⏰ ⌛ 📊 📈 📉 📚 📖 📄 📁 💻 🖥 📱 ⌨️ 🖱 🔬 🧪 🧬 🔭 💊 🩺 🧭 🎯 🎧 🎤 🎬 📷 🔑 🔒 🔓 ✉️ 📧 📞 🚀 ✈️ 🚗 🚲 🏠 🏫 🌍 ☀️ 🌧 ❄️ ⛅ 🌈' };
+function emojiDialog(onPick) {
+  const C = S.chat, mine = (n) => C.emo[n].created_by === S.user.id || isAdmin(), names = Object.keys(C.emo).sort();
+  dialog(`<h2>Emoji</h2>
+    <h3>Lab emoji</h3>${names.length ? `<div class="emoji-grid">${names.map(n => `<span class="ecell"><button data-ec="${n}" title=":${n}:">${emojiHtml(':' + n + ':')}</button>${mine(n) ? `<button class="edel" data-edel="${n}" title="Remove this emoji">×</button>` : ''}</span>`).join('')}</div>` : '<p class="dim">None yet. Add the first one below.</p>'}
+    <h3>Add your own picture</h3><div class="row" style="align-items:center;gap:6px"><input type="file" id="ec-file" accept="image/*" style="flex:1 1 160px"><input id="ec-name" maxlength="12" placeholder="name (letters, numbers, _)" style="flex:1 1 140px"><button class="primary" id="ec-add" type="button" style="flex:0">Add</button></div>
+    <p class="dim small-note">Shrunk to a small square. Everyone in the lab can use it by tapping it here or typing :name:. Animated pictures become still.</p>
+    ${Object.entries(EMOJI_SETS).map(([k, v]) => `<h3>${k}</h3><div class="emoji-grid">${v.split(' ').map(x => `<button data-eo="${x}">${x}</button>`).join('')}</div>`).join('')}`);
+  fillEmoji(document.getElementById('dlg-body'));
+  const body = document.getElementById('dlg-body'), pick = (e) => { document.getElementById('dlg').close(); onPick(e); };
+  body.onclick = (e) => guard(async () => {
+    const eo = e.target.closest('[data-eo]'), ec = e.target.closest('[data-ec]'), ed = e.target.closest('[data-edel]');
+    if (eo) return pick(eo.dataset.eo);
+    if (ed) { const n = ed.dataset.edel; if (!confirm(`Remove :${n}: for everyone? Old reactions with it will show as text.`)) return;
+      must(await sb.from('custom_emoji').delete().eq('name', n)); await sb.storage.from('emoji').remove([C.emo[n].path]); delete C.emo[n]; renderMsgs(); return emojiDialog(onPick); }
+    if (ec) return pick(':' + ec.dataset.ec + ':');
+    if (e.target.id === 'ec-add') {
+      const f = document.getElementById('ec-file').files[0], name = document.getElementById('ec-name').value.trim().toLowerCase();
+      if (!f) throw new Error('Choose a picture.'); if (!/^[a-z0-9_]{2,12}$/.test(name)) throw new Error('Name it with 2 to 12 letters, numbers or _ (no spaces).');
+      if (C.emo[name]) throw new Error('That name is taken.');
+      const bmp = await createImageBitmap(f), cv = document.createElement('canvas'); cv.width = cv.height = 96;
+      const sc = Math.min(96 / bmp.width, 96 / bmp.height), w = bmp.width * sc, h = bmp.height * sc; cv.getContext('2d').drawImage(bmp, (96 - w) / 2, (96 - h) / 2, w, h);
+      const blob = await new Promise(ok => cv.toBlob(ok, 'image/png')), path = `${S.user.id}/${Date.now()}.png`;
+      must(await sb.storage.from('emoji').upload(path, blob, { contentType: 'image/png' }));
+      must(await sb.from('custom_emoji').insert({ name, path }));
+      C.emo[name] = { name, path, created_by: S.user.id }; await loadEmojiUrls(); renderMsgs(); flash(`Added :${name}:`); emojiDialog(onPick);
+    }
+  });
+}
+
 // a thread = the message you tapped, what it replies to, and everything that answers it
 function openThread(mid) {
   const C = S.chat, byId = Object.fromEntries(C.msgs.map(m => [m.id, m]));
@@ -1446,9 +1573,12 @@ function bindChat() {
       return; }
     if (el.closest('[data-mfile]')) { e.preventDefault(); const a = el.closest('[data-mfile]'); return download('chat', a.dataset.mfile, a.dataset.mname); }
     if (el.closest('[data-jump]')) { const t = box.querySelector(`[data-mid="${el.closest('[data-jump]').dataset.jump}"]`); if (t) { t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1500); } return; }
+    if (el.closest('[data-popt]')) return votePoll(mid, el.closest('[data-popt]').dataset.popt);
+    if (el.closest('[data-act="closepoll"]')) { if (!confirm('Close this poll? Nobody can vote after that.')) return; must(await sb.rpc('close_poll', { pid: C.polls[mid].poll.id })); await refreshPoll(mid); return renderMsgs(); }
     if (el.closest('[data-rx]')) return toggleReaction(mid, el.closest('[data-rx]').dataset.rx);
     if (el.closest('[data-pick]')) return toggleReaction(mid, el.closest('[data-pick]').dataset.pick);
     const act = el.closest('[data-act]')?.dataset.act;
+    if (act === 'pin') { const m = C.msgs.find(x => x.id === mid), pin = !m.pinned_at; must(await sb.rpc('set_pin', { mid, pin })); m.pinned_at = pin ? new Date().toISOString() : null; m.pinned_by = pin ? S.user.id : null; flash(pin ? 'Pinned.' : 'Unpinned.'); return renderMsgs(); }
     if (act === 'reply') return setReply(mid);
     if (act === 'thread') return openThread(mid);
     if (act === 'edit') { C.editing = mid; return renderMsgs(); }
@@ -1456,7 +1586,8 @@ function bindChat() {
     if (act === 'editsave') return saveEdit(C.editing);
     if (act === 'del') { if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', mid)); C.msgs = C.msgs.filter(m => m.id !== mid); return renderMsgs(); }
     if (act === 'react') { box.querySelectorAll('.rx-pick').forEach(p => p.remove());
-      row.insertAdjacentHTML('beforeend', `<div class="rx-pick">${EMOJI.map(x => `<button data-pick="${x}">${x}</button>`).join('')}</div>`); return; }
+      row.insertAdjacentHTML('beforeend', `<div class="rx-pick">${EMOJI.map(x => `<button data-pick="${x}">${x}</button>`).join('')}${Object.keys(C.emo).slice(0, 8).map(n => `<button data-pick=":${n}:">${emojiHtml(':' + n + ':')}</button>`).join('')}<button data-act="rxmore" title="More emoji, or add your own picture">＋</button></div>`); fillEmoji(row); return; }
+    if (act === 'rxmore') return emojiDialog((e) => guard(() => toggleReaction(mid, e)), true);
     if (row && !el.closest('textarea')) { box.querySelectorAll('.m.show-actions').forEach(r => r !== row && r.classList.remove('show-actions')); row.classList.toggle('show-actions'); }
   });
   box.onscroll = () => { C.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; };
@@ -1470,7 +1601,7 @@ function bindChat() {
   const query = () => { const m = /([@#])([^@#\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[2] : null; };
   const trig = () => { const m = /([@#])([^@#\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : '@'; };
   const showPop = () => {
-    const q = query(), t = trig(); hits = q === null ? [] : t === '#' ? C.chans.map(c => [c.id, c.name]).filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 8) : [...(isAdmin() ? [['everyone', 'everyone']] : []), ...Object.entries(C.L.name).filter(([id]) => id !== S.user.id)].filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
+    const q = query(), t = trig(); hits = q === null ? [] : t === '#' ? C.chans.map(c => [c.id, c.name]).filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 8) : [...(isAdmin() ? [['everyone', 'everyone']] : []), ...C.L.groups.map(g => ['&' + g.id, g.name]), ['&admins', 'admins'], ...Object.entries(C.L.name).filter(([id]) => id !== S.user.id)].filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
     pop.hidden = !hits.length; sel = Math.min(sel, Math.max(hits.length - 1, 0));
     pop.innerHTML = hits.map(([id, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-pick-name="${i}">${t}${esc(n)}</div>`).join('');
   };
@@ -1502,8 +1633,8 @@ function bindChat() {
   const EMO = '😀 😂 🙂 😉 😍 🤔 😅 😭 😮 🙏 👍 👎 👏 🙌 💪 🎉 ✅ ❌ ⚠️ ❤️ 🔥 ✨ 👀 📌 📎 📝 📅 ⏰ 💡 🧠 📊 🧪 ☕'.split(' ');
   const insert = (txt) => { const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + txt + ta.value.slice(ta.selectionEnd); ta.focus(); ta.selectionStart = ta.selectionEnd = p + txt.length; ta.oninput(); };
   const ep = document.getElementById('emoji-pop');
-  document.getElementById('m-emoji').onclick = () => { ep.hidden = !ep.hidden; ep.innerHTML = EMO.map(x => `<button type="button" data-e="${x}">${x}</button>`).join(''); };
-  ep.onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) { insert(b.dataset.e); } };
+  document.getElementById('m-emoji').onclick = () => { ep.hidden = !ep.hidden; ep.innerHTML = EMO.map(x => `<button type="button" data-e="${x}">${x}</button>`).join('') + Object.keys(C.emo).map(n => `<button type="button" data-e=":${n}:">${emojiHtml(':' + n + ':')}</button>`).join('') + '<button type="button" id="e-more" title="More emoji, or add your own picture">＋</button>'; fillEmoji(ep); };
+  ep.onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) { insert(b.dataset.e); } else if (e.target.closest('#e-more')) emojiDialog((x) => insert(x), false); };
   document.getElementById('m-link').onclick = () => {
     const list = Object.values(C.files).sort((a, b) => a.title.localeCompare(b.title));
     if (!list.length) return flash('No files to link yet.');
@@ -1512,6 +1643,11 @@ function bindChat() {
     document.getElementById('lk-q').oninput = (e) => document.querySelectorAll('#lk-list .lk').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(e.target.value.toLowerCase()); });
     document.getElementById('lk-list').onclick = (e) => { const b = e.target.closest('[data-lk]'); if (!b) return; document.getElementById('dlg').close(); insert('📎 ' + C.files[b.dataset.lk].title + ' '); };
   };
+  const pm = document.getElementById('plus-menu');
+  document.getElementById('m-plus').onclick = (e) => { e.stopPropagation(); pm.hidden = !pm.hidden; };
+  pm.onclick = (e) => { const b = e.target.closest('[data-plus]'); if (!b) return; pm.hidden = true; if (b.dataset.plus === 'file') fileIn.click(); else pollForm(); };
+  document.addEventListener('click', () => { if (!pm.hidden) pm.hidden = true; }, { once: false });
+  document.getElementById('pins').onclick = () => guard(pinsDialog);
   fileIn.onchange = () => { document.getElementById('m-filename').textContent = fileIn.files[0] ? '📎 ' + fileIn.files[0].name : ''; };
   // paste an image (screenshot, copied picture) straight into the message box, no upload dialog (Gap 2 Dec)
   ta.addEventListener('paste', (e) => {
@@ -1610,6 +1746,12 @@ async function sigPad() {
   dialog(`<h2>My signature</h2><p class="dim">Sign with your finger or mouse. It is saved privately and used when you place it on a PDF.</p>
     <canvas id="sp" width="520" height="180" style="width:100%;max-width:520px;border:1px dashed var(--line);border-radius:8px;touch-action:none;background:#fff"></canvas>
     <p class="row" style="flex:0"><button class="primary" id="sp-save">Save</button><button id="sp-clear">Clear</button><label class="attach-btn" style="margin:0">Or upload a PNG<input type="file" id="sp-up" accept="image/png" hidden></label></p>`);
+  // show the signature that is saved now, so it never looks like it is gone (Gap, 2 Dec: "still disappears")
+  document.getElementById('dlg-body').querySelector('p.dim').insertAdjacentHTML('afterend', '<div id="sp-cur" class="dim" style="margin:6px 0">Checking your saved signature…</div>');
+  sigImage().then((buf) => { const el = document.getElementById('sp-cur'); if (!el) return;
+    if (!buf) { el.textContent = 'No signature saved yet.'; return; }
+    el.innerHTML = 'Saved now (drawing a new one replaces it):<br><img alt="saved signature" style="max-width:260px;max-height:90px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px">';
+    el.querySelector('img').src = URL.createObjectURL(new Blob([buf], { type: 'image/png' })); }).catch(() => { const el = document.getElementById('sp-cur'); if (el) el.textContent = 'Could not check the saved signature.'; });
   const cv = document.getElementById('sp'), g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false;
   const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
   cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
