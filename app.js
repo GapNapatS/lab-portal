@@ -1273,7 +1273,10 @@ async function fillImages() {
   const C = S.chat; if (!C) return;
   const els = [...document.querySelectorAll('#msgs img[data-mimg]')], need = [...new Set(els.map(e => e.dataset.mimg).filter(p => !C.imgs[p]))];
   if (need.length) ((await sb.storage.from('chat').createSignedUrls(need, 3600)).data || []).forEach(u => { if (u.signedUrl) C.imgs[u.path] = u.signedUrl; });
-  els.forEach(e => { const u = C.imgs[e.dataset.mimg]; if (u && e.getAttribute('src') !== u) e.src = u; });
+  // an image that finishes loading makes the page taller: if you were at the bottom, stay at the bottom (Gap, 2 Dec: latest messages got pushed out of view)
+  const box = document.getElementById('msgs');
+  els.forEach(e => { const u = C.imgs[e.dataset.mimg]; if (!u) return; e.onload = () => { if (C.stick && box) box.scrollTop = box.scrollHeight; };
+    if (e.getAttribute('src') !== u) e.src = u; else if (e.complete && C.stick && box) box.scrollTop = box.scrollHeight; });
 }
 
 function renderMsgs(toBottom) {
@@ -1292,8 +1295,8 @@ function renderMsgs(toBottom) {
   }
   box.innerHTML = (C.more ? '<div class="older"><button class="small" id="older">Load older messages</button></div>' : '') + (html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>');
   fillImages().catch(() => {});
-  if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) nw.scrollIntoView({ block: 'center' }); else box.scrollTop = box.scrollHeight; }
-  else if (nearBottom) box.scrollTop = box.scrollHeight;
+  if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) { nw.scrollIntoView({ block: 'center' }); C.stick = false; } else { box.scrollTop = box.scrollHeight; C.stick = true; } }
+  else if (nearBottom) { box.scrollTop = box.scrollHeight; C.stick = true; }
   if (C.editing) { const t = document.getElementById('edit-box'); if (t) { if (typeof draft === 'string') t.value = draft; t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
 }
 function msgHtml(m, compact, L) {
@@ -1404,6 +1407,7 @@ function bindChat() {
       row.insertAdjacentHTML('beforeend', `<div class="rx-pick">${EMOJI.map(x => `<button data-pick="${x}">${x}</button>`).join('')}</div>`); return; }
     if (row && !el.closest('textarea')) { box.querySelectorAll('.m.show-actions').forEach(r => r !== row && r.classList.remove('show-actions')); row.classList.toggle('show-actions'); }
   });
+  box.onscroll = () => { C.stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80; };
   box.onkeydown = (e) => {
     if (e.target.id !== 'edit-box') return;
     if (e.key === 'Escape') { C.editing = null; renderMsgs(); }

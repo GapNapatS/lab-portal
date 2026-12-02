@@ -359,7 +359,7 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 .pres.online{background:#3ba55d}.pres.away{background:#faa61a}
 
 /* M4: chat part 2 + signatures */
-.m-img{display:block;max-width:min(320px,100%);max-height:240px;border-radius:8px;margin-top:4px;cursor:zoom-in;background:var(--chip)}
+.m-img{display:block;width:auto;height:auto;max-width:min(320px,100%);max-height:240px;object-fit:contain;border-radius:8px;margin-top:4px;cursor:zoom-in}
 .flink,.ext{color:var(--accent,#5865f2);text-decoration:none;font-weight:500}.flink:hover,.ext:hover{text-decoration:underline}
 .older{text-align:center;padding:8px}
 .emoji-pop{display:flex;flex-wrap:wrap;gap:2px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--card);margin-top:6px;max-width:340px}
