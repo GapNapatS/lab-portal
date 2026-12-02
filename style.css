@@ -258,8 +258,9 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
 /* Gap 2 Dec: People panel stays still while the page scrolls (own scroll inside) */
 @media (min-width:721px){
   .people{position:fixed;top:57px;right:0;bottom:0;height:auto!important;width:260px;z-index:3}
-  body:has(#people:not([hidden])) .shell main{margin-right:260px}
-  .shell main{margin-left:auto}
+  /* the page column sits centred in the space left of the People panel (it was pushed to the right edge, Gap 2 Dec) */
+  body:has(#people:not([hidden])) .shell{padding-right:260px}
+  .shell main{margin-left:auto;margin-right:auto}
   /* tabs on top: icons only (label on hover) */
   .bar button{font-size:0;padding:8px 12px;gap:0}
   .bar button .ic{font-size:1.25rem}
@@ -383,3 +384,33 @@ svg.ico{width:1.1em;height:1.1em;vertical-align:-0.18em;flex:none;display:inline
 .fb-item.done{opacity:.85}.fb-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.fb-top .fb-del{margin-left:auto}
 .fb-body{margin:6px 0;white-space:pre-wrap}.fb-res summary{cursor:pointer}.fb-add{display:flex;flex-direction:column;gap:8px;margin-top:14px}
 .fb-done{margin-bottom:12px}.fb-done>summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+/* Bugs and suggestions as compact Notion-style rows (Gap 2 Dec) */
+.fb-row{border-bottom:1px solid var(--line,#e3e6ea)}
+.fb-row>summary{display:flex;align-items:center;gap:8px;padding:7px 4px;cursor:pointer;list-style:none;min-width:0}
+.fb-row>summary::-webkit-details-marker{display:none}
+.fb-row>summary:hover{background:var(--chip,#f1f3f5)}
+.fb-row .chip{flex:0 0 auto}
+.fb-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fb-row[open] .fb-text{white-space:normal;font-weight:600}
+.fb-who{flex:0 0 auto;font-size:.8rem}
+.fb-dot{flex:0 0 auto;width:12px;height:12px;border-radius:50%;border:2px solid var(--dim,#8a929c)}
+.fb-dot.done{background:var(--ok,#2e9d5b);border-color:var(--ok,#2e9d5b)}
+.fb-open{padding:2px 4px 12px 24px}
+.fb-open .fb-body{margin:2px 0 4px}
+.fb-open .fb-res{margin:8px 0;background:var(--chip,#f1f3f5);border-radius:8px;padding:8px 10px}
+.fb-open .fb-del{margin-top:6px}
+.fb-row.done>summary .fb-text{opacity:.7}
+/* chat history folded behind a "Digested up to here" marker */
+details.hist{margin:4px 0 8px}
+details.hist>summary{cursor:pointer;color:var(--dim,#8a929c);font-size:.85rem;padding:6px 10px;background:var(--chip,#f1f3f5);border-radius:8px;list-style:none}
+details.hist>summary::-webkit-details-marker{display:none}
+details.hist[open]>summary{margin-bottom:8px}
+.ms-res{max-height:55vh;overflow:auto}
+.ms-hit{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line,#e3e6ea);background:none;padding:8px 4px;border-radius:0;color:var(--ink)}
+.ms-hit:hover{background:var(--chip,#f1f3f5)}
+/* phone: the message box gets its own full-width row, buttons below (it was squeezed to a sliver, Yanida/Gap 2 Dec) */
+@media (max-width:720px){
+  .comp-row{flex-wrap:wrap}
+  .comp-row textarea{order:-1;flex:1 1 100%;min-height:44px}
+  .comp-row #m-send{margin-left:auto}
+}

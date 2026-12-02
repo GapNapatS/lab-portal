@@ -1174,7 +1174,7 @@ async function viewChat() {
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
-        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Gap can read every channel.</span>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel" style="margin-left:auto">⚙</button>' : ''}</div>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages in this website is not private, please move to a different app for a private conversation.</span>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel" style="margin-left:auto">⚙</button>' : ''}</div>
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
         <div class="comp-row"><label class="attach" title="Attach a file">＋<input type="file" id="m-file" hidden></label>
@@ -1206,6 +1206,7 @@ async function viewChat() {
   renderMsgs(true);
   markRead();
   bindChat();
+  flashPending();
 }
 
 function renderSide() {
@@ -1222,7 +1223,8 @@ function renderSide() {
   }).join('');
   const side = document.getElementById('side');
   const fbBtn = C.fb ? `<div class="cat"><button class="cat-head" disabled>${esc(C.fb.name)}</button><button class="ch ${S.chan === 'fb' && !C.listOnly ? 'on' : ''}" data-chan="fb">☑️ Bugs and suggestions</button></div>` : '';
-  side.innerHTML = (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + fbBtn + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
+  side.innerHTML = '<button class="ch" id="c-search" type="button">🔍 Search messages</button>' + (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + fbBtn + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
+  document.getElementById('c-search').onclick = () => searchMessages();
   side.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; S.chatPane = 'chat'; render(); });
   side.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { C.collapsed[b.dataset.cat] = !C.collapsed[b.dataset.cat]; renderSide(); });
   if (isAdmin()) document.getElementById('c-new').onclick = () => channelForm(null);
@@ -1274,7 +1276,8 @@ function toStored(text, L) {
   for (const [t, id] of Object.entries(S.chat?.links || {}).sort((a, b) => b[0].length - a[0].length)) text = text.split('📎 ' + t).join(`<#f:${id}>`);
   return text;
 }
-const IMG_RE = /\.(png|jpe?g|gif|webp)$/i;
+const IMG_RE = /\.(png|jpe?g|gif|webp|avif)$/i;
+const DIGEST_MARK = '✅ Digested up to here';   // scripts/feedback.js mark posts this; the chat folds everything before the latest one
 // signed URLs for images shown inline in chat (private bucket); cached per chat visit
 async function fillImages() {
   const C = S.chat; if (!C) return;
@@ -1290,17 +1293,29 @@ function renderMsgs(toBottom) {
   const C = S.chat, L = C.L, box = document.getElementById('msgs'); if (!box) return;
   const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const draft = C.editing && document.getElementById('edit-box')?.value;   // live updates must not wipe an edit in progress
-  let html = '', prev = null, newShown = false;
-  for (const m of C.msgs) {
-    const isNew = !newShown && C.lastRead && m.author_id !== S.user.id && new Date(m.created_at) > new Date(C.lastRead);
-    if (!prev || bkkDate(prev.created_at) !== bkkDate(m.created_at)) html += `<div class="divider"><span>${dayLabel(m.created_at)}</span></div>`;
-    if (isNew) { html += '<div class="divider new"><span>NEW</span></div>'; newShown = true; }
-    const compact = prev && !isNew && !m.reply_to && prev.author_id === m.author_id && bkkDate(prev.created_at) === bkkDate(m.created_at)
-      && new Date(m.created_at) - new Date(prev.created_at) < GROUP_MIN;
-    html += msgHtml(m, compact, L);
-    prev = m;
-  }
+  let newShown = false;
+  const build = (list) => { let html = '', prev = null;
+    for (const m of list) {
+      const isNew = !newShown && C.lastRead && m.author_id !== S.user.id && new Date(m.created_at) > new Date(C.lastRead);
+      if (!prev || bkkDate(prev.created_at) !== bkkDate(m.created_at)) html += `<div class="divider"><span>${dayLabel(m.created_at)}</span></div>`;
+      if (isNew) { html += '<div class="divider new"><span>NEW</span></div>'; newShown = true; }
+      const compact = prev && !isNew && !m.reply_to && prev.author_id === m.author_id && bkkDate(prev.created_at) === bkkDate(m.created_at)
+        && new Date(m.created_at) - new Date(prev.created_at) < GROUP_MIN;
+      html += msgHtml(m, compact, L);
+      prev = m;
+    }
+    return html; };
+  // A "Digested up to here" marker (posted by the AI after it works through a channel, e.g. #bugs) folds everything before it behind a toggle,
+  // so the channel stays clean and only the new conversation shows (Gap 2 Dec). Nothing is deleted; open the toggle for the history.
+  const mk = C.msgs.reduce((k, m, i) => (m.body || '').startsWith(DIGEST_MARK) ? i : k, -1);
+  let html;
+  if (mk >= 0) {
+    const before = C.msgs.slice(0, mk), marker = C.msgs[mk];   // the marker message itself stays visible, with its date line, right after the fold
+    html = (before.length ? `<details class="hist" ${C.histOpen ? 'open' : ''}><summary>History: ${before.length} earlier message${before.length > 1 ? 's' : ''}, already worked on</summary>${build(before)}</details>` : '')
+      + build(C.msgs.slice(mk));
+  } else html = build(C.msgs);
   box.innerHTML = (C.more ? '<div class="older"><button class="small" id="older">Load older messages</button></div>' : '') + (html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>');
+  const hd = box.querySelector('details.hist'); if (hd) hd.ontoggle = () => { C.histOpen = hd.open; };
   fillImages().catch(() => {});
   if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) { nw.scrollIntoView({ block: 'center' }); C.stick = false; } else { box.scrollTop = box.scrollHeight; C.stick = true; } }
   else if (nearBottom) { box.scrollTop = box.scrollHeight; C.stick = true; }
@@ -1312,7 +1327,7 @@ function msgHtml(m, compact, L) {
   const rx = {}; C.rx.filter(r => r.message_id === m.id).forEach(r => (rx[r.emoji] = rx[r.emoji] || []).push(r.member_id));
   const mentionsMe = (m.body || '').includes(`<@${S.user.id}>`) || (m.body || '').includes('<@everyone>') || (ref && ref.author_id === S.user.id && !own);
   const body = C.editing === m.id
-    ? `<textarea id="edit-box" class="edit-box">${esc(toTyped(m.body, L))}</textarea><div class="dim small-note">Enter to save · Esc to cancel</div>`
+    ? `<textarea id="edit-box" class="edit-box">${esc(toTyped(m.body, L))}</textarea><div class="row" style="margin-top:4px;align-items:center"><button class="small primary" data-act="editsave" style="flex:0">Save</button><button class="small" data-act="editcancel" style="flex:0">Cancel</button><span class="dim small-note">Enter to save</span></div>`
     : `${m.body ? showMentions(m.body, L) : ''}${m.edited_at ? ' <span class="dim edited">(edited)</span>' : ''}`;
   return `<div class="m ${compact ? 'compact' : ''} ${m.reply_to ? 'has-ref' : ''} ${mentionsMe ? 'mentioned' : ''}" data-mid="${m.id}">
     ${m.reply_to ? `<div class="reply-ref" data-jump="${m.reply_to}">↱ ${ref ? `<b>@${esc(L.name[ref.author_id] || '?')}</b> ${esc(toTyped(ref.body, L).slice(0, 90)) || '📎 file'}` : '<i>an earlier message</i>'}</div>` : ''}
@@ -1370,6 +1385,34 @@ async function saveEdit(mid) {
   C.editing = null; renderMsgs();
 }
 
+// search every channel you can see (the database's access rules already limit which messages come back)
+function searchMessages() {
+  const C = S.chat;
+  dialog(`<h2>Search messages</h2><input id="ms-q" type="search" placeholder="Words in a message, at least 2 letters" autocomplete="off"><div id="ms-res" class="ms-res dim" style="margin-top:10px">Type to search all channels you can see.</div>`);
+  const q = document.getElementById('ms-q'), res = document.getElementById('ms-res'); let t = null, seq = 0;
+  q.focus();
+  q.oninput = () => { clearTimeout(t); t = setTimeout(() => guard(async () => {
+    const term = q.value.trim(), my = ++seq; if (term.length < 2) { res.className = 'ms-res dim'; res.textContent = 'Type to search all channels you can see.'; return; }
+    const like = '%' + term.replace(/[\\%_]/g, '\\$&') + '%';
+    const rows = must(await sb.from('messages').select('id,channel_id,author_id,body,created_at').ilike('body', like).order('created_at', { ascending: false }).limit(40));
+    if (my !== seq) return;
+    const cn = Object.fromEntries(C.chans.map(c => [c.id, c.name]));
+    res.className = 'ms-res';
+    res.innerHTML = rows.length ? rows.map(m => { const txt = toTyped(m.body, C.L), i = Math.max(0, txt.toLowerCase().indexOf(term.toLowerCase()));
+      return `<button class="ms-hit" data-ch="${m.channel_id}" data-mid="${m.id}"><span class="dim">#${esc(cn[m.channel_id] || '?')} · ${esc(C.L.name[m.author_id] || 'Former member')} · ${fmt(m.created_at)}</span><br>${esc((i > 30 ? '…' : '') + txt.slice(Math.max(0, i - 30), i + 90))}</button>`; }).join('')
+      : '<p class="dim">Nothing found.</p>';
+  }), 250); };
+  res.onclick = (e) => { const b = e.target.closest('.ms-hit'); if (!b) return; document.getElementById('dlg').close();
+    S.chan = b.dataset.ch; S.chatPane = 'chat'; S.flashMsg = b.dataset.mid; render(); };
+}
+// after a search hit opens its channel: scroll to the message and flash it (if it is among the loaded ones)
+function flashPending() {
+  const id = S.flashMsg; if (!id) return; S.flashMsg = null;
+  const t = document.querySelector(`#msgs [data-mid="${id}"]`);
+  if (t) { const h = t.closest('details.hist'); if (h) { h.open = true; S.chat.histOpen = true; } t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 2000); }
+  else flash('That message is older than what is loaded: use "Load older messages".');
+}
+
 // older messages: 100 at a time, keeping your place
 async function loadOlder() {
   const C = S.chat, box = document.getElementById('msgs'); if (!C.msgs.length) return;
@@ -1409,6 +1452,8 @@ function bindChat() {
     if (act === 'reply') return setReply(mid);
     if (act === 'thread') return openThread(mid);
     if (act === 'edit') { C.editing = mid; return renderMsgs(); }
+    if (act === 'editcancel') { C.editing = null; return renderMsgs(); }   // a visible Cancel: Esc is taken by the browser while full screen
+    if (act === 'editsave') return saveEdit(C.editing);
     if (act === 'del') { if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', mid)); C.msgs = C.msgs.filter(m => m.id !== mid); return renderMsgs(); }
     if (act === 'react') { box.querySelectorAll('.rx-pick').forEach(p => p.remove());
       row.insertAdjacentHTML('beforeend', `<div class="rx-pick">${EMOJI.map(x => `<button data-pick="${x}">${x}</button>`).join('')}</div>`); return; }
@@ -1468,6 +1513,14 @@ function bindChat() {
     document.getElementById('lk-list').onclick = (e) => { const b = e.target.closest('[data-lk]'); if (!b) return; document.getElementById('dlg').close(); insert('📎 ' + C.files[b.dataset.lk].title + ' '); };
   };
   fileIn.onchange = () => { document.getElementById('m-filename').textContent = fileIn.files[0] ? '📎 ' + fileIn.files[0].name : ''; };
+  // paste an image (screenshot, copied picture) straight into the message box, no upload dialog (Gap 2 Dec)
+  ta.addEventListener('paste', (e) => {
+    const img = [...(e.clipboardData?.files || [])].find(f => /^image\//.test(f.type)); if (!img) return;
+    e.preventDefault();
+    const dt = new DataTransfer(); dt.items.add(new File([img], `pasted-${Date.now()}.${(img.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: img.type }));
+    fileIn.files = dt.files; fileIn.onchange();
+    document.getElementById('m-filename').textContent += '  (pasted image, press Send)';
+  });
   send.onclick = () => guard(async () => {
     const body = toStored(ta.value.trim(), C.L), file = fileIn.files[0];
     if (!body && !file) return;
@@ -1540,6 +1593,8 @@ function sigNew() {
     if (!title) throw new Error('Say what it is.'); if (!f) throw new Error('Choose the PDF.');
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') throw new Error('It has to be a PDF.');
     if (f.size > MAX) throw new Error('File is over 20 MB.');
+    // a photo (HEIC/AVIF/JPG) renamed .pdf cannot be signed; the first bytes of a real PDF contain %PDF-
+    if (!(new TextDecoder('latin1').decode(await f.slice(0, 1024).arrayBuffer())).includes('%PDF-')) throw new Error('This file is not really a PDF (it may be a photo or another format with .pdf in its name). Open it, choose Print or Save as PDF, and send that file.');
     const b = document.getElementById('sg-send'); b.disabled = true; b.textContent = 'Sending…';
     try {
       const id = crypto.randomUUID(), path = `${S.user.id}/${id}/original.pdf`;
@@ -1593,7 +1648,9 @@ async function sigSign(r, names) {
   if (!img) { flash('Draw your signature first.'); return sigPad(); }
   await pdfTools();
   const u = must(await sb.storage.from('signatures').createSignedUrl(r.file_path, 300)).signedUrl;
-  const bytes = new Uint8Array(await (await fetch(u)).arrayBuffer());
+  const resp = await fetch(u); if (!resp.ok) throw new Error('Could not download the file (' + resp.status + ').');
+  const bytes = new Uint8Array(await resp.arrayBuffer());
+  if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be signed. Decline it and ask the sender to send a real PDF.');
   const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
   const imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' }));
   const st = { page: 1, cx: 0.7, cy: 0.85, w: 0.25 };
@@ -1649,6 +1706,19 @@ async function refreshBadges() {
   } catch (e) { /* badges are a nicety; never break the page */ }
 }
 setInterval(() => { S.bdAt = 0; refreshBadges(); }, 60000);
+// Gap's join-request approval used to appear only after a refresh (Gap 2 Dec): the admin's page now checks for waiting requests every 20 s and when the tab comes back
+async function checkPending() {
+  if (preview() || !S.user || !isAdmin() || document.hidden) return;
+  try {
+    const { data } = await sb.from('members').select('id').eq('status', 'pending'); const n = (data || []).length;
+    if (S.pendN === n) return;
+    const grew = S.pendN !== undefined && n > S.pendN; S.pendN = n;
+    if (document.getElementById('people')) guard(renderPeople);
+    if (grew) flash(n === 1 ? 'Someone is waiting for your approval: see People' : `${n} people are waiting for your approval: see People`);
+  } catch (e) { /* a nicety; never break the page */ }
+}
+setInterval(checkPending, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPending(); });
 
 // Bugs and suggestions: a to-do list. Members add; nobody ticks in the app; the AI ticks and writes what was done (scripts/feedback.js).
 async function viewFeedback(g, my) {
@@ -1656,10 +1726,11 @@ async function viewFeedback(g, my) {
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
   if (my !== S.seq) return;
   const open = items.filter(i => i.status === 'open'), done = items.filter(i => i.status === 'done').reverse();
-  const row = (i) => `<div class="fb-item ${i.status}"><div class="fb-top"><span class="chip">${i.kind}</span> <b>${esc(names[i.author_id] || '?')}</b> <span class="dim">${fmt(i.created_at)}</span>
-      ${isAdmin() || (i.author_id === S.user.id && i.status === 'open') ? `<button class="small fb-del" data-id="${i.id}" title="Delete" aria-label="Delete">🗑</button>` : ''}</div>
-    <div class="fb-body">${esc(i.body)}</div>
-    ${i.status === 'done' ? `<details class="fb-res"><summary>✅ Done ${fmt(i.resolved_at)}: what was done</summary><pre class="text">${esc(i.resolution)}</pre></details>` : '<div class="dim">Waiting for the AI to pick it up</div>'}</div>`;
+  // Notion-style: one line per item, tap to open the full text and the AI's note (Gap 2 Dec)
+  const row = (i) => `<details class="fb-row ${i.status}"><summary><span class="fb-dot ${i.status}"></span><span class="chip">${i.kind}</span><span class="fb-text">${esc(i.body)}</span><span class="dim fb-who">${esc((names[i.author_id] || '?').split(/\s+/)[0])}</span></summary>
+    <div class="fb-open"><div class="fb-body">${esc(i.body)}</div><div class="dim">${esc(names[i.author_id] || '?')} · ${fmt(i.created_at)}</div>
+      ${i.status === 'done' ? `<div class="fb-res"><b>✅ Done ${fmt(i.resolved_at)}</b><pre class="text">${esc(i.resolution)}</pre></div>` : '<div class="dim">Waiting for the AI to pick it up</div>'}
+      ${isAdmin() || (i.author_id === S.user.id && i.status === 'open') ? `<button class="small fb-del" data-id="${i.id}" title="Delete" aria-label="Delete">🗑 Delete</button>` : ''}</div></details>`;
   document.getElementById('fbpane').innerHTML = `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button><b>Bugs and suggestions</b><span class="dim">Add what you find. The AI ticks it off and says what it did.</span></div>
     <div class="fb-wrap">${done.length ? `<details class="fb-done"><summary>Done (${done.length})</summary>${done.map(row).join('')}</details>` : ''}
       ${open.length ? open.map(row).join('') : '<p class="dim">Nothing waiting. Add the first one below.</p>'}
@@ -1720,7 +1791,7 @@ const EMOJI_ICON = { '✅': 'check', '✓': 'check', '❌': 'x', '✕': 'x', '�
 const EMO_RE = new RegExp('(' + Object.keys(EMOJI_ICON).join('|') + ')\\uFE0F?', 'g');
 const icoSvg = (n) => `<svg class="ico" viewBox="0 0 24 24" width="1.1em" height="1.1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_SVG[n]}</svg>`;
 // interface parts only: buttons, headings, chips, file icons, status cells. Messages, news and reactions are people's own words.
-const ICO_SEL = 'button:not(.rx-chip):not([data-e]):not([data-pick]):not(.rx-pick button), h1, h2, h3, summary, .chip, .dv-ic, .ic, td.cell, .pflag, span[class^="s-"], .legend, .m-file a, a.flink, .prev-ic, .tr-ic, .dim';
+const ICO_SEL = 'button:not(.rx-chip):not([data-e]):not([data-pick]):not(.rx-pick button), h1, h2, h3, summary, .chip, .dv-ic, .ic, td.cell, .pflag, span[class^="s-"], .legend, .m-file a, a.flink, .prev-ic, .tr-ic, .dim, .mi';
 function iconify(root = document.body) {
   const els = [...(root.matches && root.matches(ICO_SEL) ? [root] : []), ...root.querySelectorAll(ICO_SEL)];
   for (const el of els) {

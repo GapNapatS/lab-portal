@@ -39,7 +39,18 @@ if (!process.env.SUPABASE_DB_PASSWORD) { console.error('load ~/.lab-portal/secre
         const { rowCount } = await c.query(...q); if (rowCount !== 1) throw new Error('no such item');
         await c.query('commit'); console.log('saved'); return;
       }
-    } else console.log('usage: list [open|done] | done <id> --note "…" --yes | reopen <id> --yes');
+    } else if (cmd === 'mark') {
+      // Post the "Digested up to here" marker in the Beta testing chat channel. The site folds everything before the latest marker
+      // behind a History toggle, so the channel is clean next time. Post only AFTER every item up to now is worked and ticked.
+      const MARK = '✅ Digested up to here: everything above this message has been turned into the to-do list and worked on. The to-do list (Bugs and suggestions) has what was done for each item.\n\nWritten by AI, approved by Aj Gap.';
+      const { rows: [ch] } = await c.query("select c.id from public.channels c join public.groups g on g.id = c.group_id where g.name = 'Beta testing' order by c.created_at limit 1");
+      if (!ch) throw new Error('no Beta testing channel');
+      console.log('would post in the Beta testing channel:\n' + MARK);
+      if (!yes) { console.log('(not posted: add --yes)'); } else {
+        await c.query('insert into public.messages (channel_id, body) values ($1, $2)', [ch.id, MARK]);
+        await c.query('commit'); console.log('posted'); return;
+      }
+    } else console.log('usage: list [open|done] | done <id> --note "…" --yes | reopen <id> --yes | mark --yes');
     await c.query('rollback');
   } catch (e) { await c.query('rollback').catch(() => {}); console.error('ERROR:', e.message); process.exitCode = 1; } finally { await c.end(); }
 })();
