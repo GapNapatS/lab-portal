@@ -307,3 +307,50 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 .tr-tog{border:0;background:none;color:var(--dim);font-size:.9rem;padding:0;width:22px;height:22px;cursor:pointer}
 .tr-empty{font-size:.8rem;padding:6px 0;border-bottom:1px solid var(--line)}
 @media (max-width:720px){.dv.tree .dv-sub{display:none}.dv.tree .tr-row{grid-template-columns:22px 28px minmax(0,1fr) 34px}}
+
+/* ---------- Projects (M3e) ---------- */
+.nowrap{white-space:nowrap}
+.pj-kind{font-size:1rem;margin:18px 0 8px;color:var(--dim)}
+.pj-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;width:100%;text-align:left;cursor:pointer;align-items:center}
+.pj-row .track{grid-column:1/-1}
+.pj-title{display:flex;align-items:center;gap:8px}
+.pdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--pc);margin-right:6px;flex:0 0 auto}
+.pj-head h2{margin:0;font-size:1.3rem;display:flex;align-items:center}
+.track{display:block;height:8px;background:var(--chip);border-radius:99px;overflow:hidden;margin:4px 0}
+.track i{display:block;height:100%;background:var(--pc,var(--accent))}
+.pgrid{border-collapse:separate;border-spacing:6px;width:100%;font-size:.9rem;min-width:560px}
+.pgrid th{text-align:left;font-weight:600;color:var(--dim);font-size:.85rem;vertical-align:top;padding:2px 4px}
+.pgrid th.wk{color:var(--ink);white-space:nowrap}
+.pgrid td{vertical-align:top;width:30%}
+.pcard{display:block;width:100%;text-align:left;border:1px solid var(--line);border-radius:9px;padding:7px 9px;margin-bottom:5px;background:var(--card);color:var(--ink);font:inherit;line-height:1.3;cursor:pointer}
+.pcard b{display:block;font-weight:600;font-size:.9rem}
+.pcard small{display:block;font-size:.8rem;color:inherit;opacity:.85}
+.pcard.other{color:var(--dim)}
+.pcard.mine{background:color-mix(in srgb,var(--pc) 9%,var(--card));border-color:color-mix(in srgb,var(--pc) 25%,var(--line))}
+.pcard.needs{background:color-mix(in srgb,#e8a317 16%,var(--card));border-color:#e8a317;color:var(--ink)}
+.pcard.late{background:color-mix(in srgb,#e5484d 14%,var(--card));border-color:#e5484d;color:var(--ink)}
+.pcard.done,.pcard.sentmine{opacity:.55;background:var(--card);border-color:var(--line);color:var(--dim)}
+.pcard.checked{background:color-mix(in srgb,#e8a317 6%,var(--card));border-color:color-mix(in srgb,#e8a317 30%,var(--line));color:var(--dim)}
+.pflag{display:inline-block;font-size:.75rem;font-weight:600;border-radius:99px;padding:1px 8px;margin:3px 4px 0 0;background:color-mix(in srgb,#e8a317 22%,var(--card));color:var(--ink)}
+.pflag.late{background:color-mix(in srgb,#e5484d 22%,var(--card))}
+.padd{padding:2px 8px;font-size:.85rem;color:var(--dim);border-style:dashed;background:transparent}
+.phase{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:10px}
+.phase summary{cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:center;list-style:none}
+.phase summary::-webkit-details-marker{display:none}
+.phase summary .track{grid-column:1/-1}
+.ph-name{font-weight:600}
+.stage-row{border-top:1px solid var(--line);padding:8px 0}
+.stage-row.done .stage-head b{color:var(--dim)}
+.stage-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.stage-head b{flex:1 1 auto}
+.sdot{width:20px;text-align:center;color:var(--dim)}
+.sdot.now{color:var(--accent)}.sdot.done{color:var(--ok)}
+.sstate{width:auto;padding:3px 6px;font-size:.85rem}
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px;margin:6px 0 0 28px}
+.evidence{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0}
+.done-form{margin:10px 0}
+@media(max-width:720px){.pcards{margin-left:0}}
+@media(max-width:720px){.pgrid,.pgrid tbody,.pgrid tr,.pgrid th,.pgrid td{display:block;width:auto}.pgrid{min-width:0;border-spacing:0}.pgrid tr:first-child{display:none}
+.pgrid tr{border-top:1px solid var(--line);padding:8px 0}.pgrid th.wk{padding:0 0 4px}.pgrid th.wk br{display:none}.pgrid th.wk .dim{margin-left:8px}
+.pgrid td{display:grid;grid-template-columns:58px minmax(0,1fr);gap:0 8px;align-items:start;padding:0}.pgrid td::before{content:attr(data-col);font-size:.75rem;color:var(--dim);padding-top:8px}.pgrid td>*{grid-column:2}}
+.pick-list{max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px 10px;margin-top:6px}

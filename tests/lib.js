@@ -34,6 +34,9 @@ const P = { p1: '00000000-0000-4000-d000-000000000001', p2: '00000000-0000-4000-
 async function withTx(fn) {
   const c = new Client(conn); await c.connect();
   try {
+    // ISS (2 Dec 2026): a hung test kept its migration locks for 9 minutes and the live site stopped loading.
+    // A test transaction now ends itself after 30 s idle, and never waits more than 10 s for a lock.
+    await c.query("set idle_in_transaction_session_timeout = '30s'"); await c.query("set lock_timeout = '10s'");
     await c.query('begin');
     // apply any migration file the live database has not had yet (tests-first: new rules are tried before pushing)
     const done = new Set((await c.query('select version from supabase_migrations.schema_migrations')).rows.map(r => r.version));
@@ -41,7 +44,7 @@ async function withTx(fn) {
       if (!done.has(f.split('_')[0])) await c.query(fs.readFileSync(path.join(MIG, f), 'utf8'));
     // live content (e.g. Gap's own test post and channel) must not change test counts: hide it inside this
     // transaction only; the rollback below puts every live row back untouched
-    await c.query('delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks');
+    await c.query('delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks'); await c.query('delete from public.projects');
     await fixture(c);
     await fn(helpers(c));
   } finally { try { await c.query('rollback'); } finally { await c.end(); } }

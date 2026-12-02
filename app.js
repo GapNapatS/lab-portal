@@ -119,12 +119,12 @@ function joinForm() {
 
 // ---------- layout: Instagram-style bottom bar (Tasks · News · ＋ · Files · Chat) + People side panel ----------
 const canCreate = () => isAdmin() || isLead();
-const TABS = [['tasks', '☑️', 'Tasks'], ['news', '📰', 'News'], ['create'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
+const TABS = [['tasks', '☑️', 'Tasks'], ['projects', '🗂️', 'Projects'], ['news', '📰', 'News'], ['create'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
 function render() {
   S.seq = (S.seq || 0) + 1;
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
   if (S.obs) { S.obs.disconnect(); S.obs = null; }
-  if (!['tasks', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
+  if (!['tasks', 'projects', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
   document.body.classList.add('app');
   const bar = document.getElementById('bar'); bar.hidden = false;
   bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
@@ -134,7 +134,7 @@ function render() {
   if (canCreate()) document.getElementById('create').onclick = createChooser;
   $app.innerHTML = (preview() ? `<div class="preview-banner"><b>👀 Student view: what ${esc(S.viewAs.label)} sees. Nothing is saved.</b><button class="small" id="pv-exit">Exit</button></div>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
   if (preview()) document.getElementById('pv-exit').onclick = () => { S.viewAs = null; initPeople(); render(); };
-  guard(({ tasks: viewTasks, news: viewNews, files: viewFiles, chat: viewChat })[S.tab]);
+  guard(({ tasks: viewTasks, projects: viewProjects, news: viewNews, files: viewFiles, chat: viewChat })[S.tab]);
 }
 const $view = () => document.getElementById('view');
 
@@ -263,7 +263,7 @@ async function viewWho(box) {
   rows.forEach(r => { (byTask[r.task_id] ||= { parts: new Map(), members: new Map(), cells: {} });
     const t = byTask[r.task_id]; t.parts.set(r.part_id, r); t.members.set(r.member_id, r.member_name); t.cells[r.part_id + '|' + r.member_id] = r; });
   const editable = (t) => isAdmin() || t.created_by === S.user.id;
-  const shown = d.tasks.filter(t => editable(t) || byTask[t.id]);
+  const shown = d.tasks.filter(t => (editable(t) || byTask[t.id]) && !(t.project_id && !d.parts.some(p => p.task_id === t.id)));   // a project card with no parts lives only on its project page
   const missing = rows.filter(r => r.status === 'missing').length;
   const grid = (t) => { const g = byTask[t.id];
     if (!g) return `<p class="dim">${t.status === 'draft' ? 'Draft: members can\'t see it yet.' : 'No members to show yet (admins are left out of the grid).'}</p>`;
@@ -347,6 +347,214 @@ function taskForm(t, d, groups, people) {
       if (r.id) must(await sb.from('task_parts').update(pr).eq('id', r.id)); else must(await sb.from('task_parts').insert(pr));
     }
     flash('Saved ✅'); render();
+  });
+}
+
+// ---------- Projects (M3e): one model, Project › Stage › Card › Part. Courses show a week grid, studies show phases. ----------
+// Colour rule (Gap, 2 Dec): other people's cards grey; your own marked; someone else's card lights amber when it needs you
+// (you own the project or the stage, and it is due within 7 days or was sent and waits for review); overdue red.
+const PHASES = ['Idea', 'Design', 'Approval', 'Run', 'Write + share'];
+const GRID_COLS = ['Lecture', 'Menti', 'Lab'];
+const dayFmt = (t) => new Date(t).toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short' });
+const endOfDay = (d) => new Date(d + 'T23:59:00+07:00').toISOString();
+async function loadProjects() {
+  const [projects, stages, tasks, parts, tg, tm, gm, people, subs] = await Promise.all([
+    sb.from('projects').select('*').order('position').order('created_at'),
+    sb.from('stages').select('*').order('position'),
+    sb.from('tasks').select('*').not('project_id', 'is', null).order('created_at'),
+    sb.from('task_parts').select('*').order('position'),
+    sb.from('task_groups').select('*'), sb.from('task_members').select('*'), sb.from('group_members').select('*'),
+    sb.from('members').select('id,name,status'),
+    sb.from('submissions').select('id,part_id,task_id,member_id,submitted_at'),
+  ]).then(rs => rs.map(must));
+  const vis = projects.filter(p => seesGroup(p.group_id));
+  return { projects: vis, stages, tasks: tasks.filter(t => vis.some(p => p.id === t.project_id) && (!preview() || t.status !== 'draft')), parts, tg, tm, gm, subs,
+    name: Object.fromEntries(people.map(m => [m.id, m.name])), people };
+}
+const meId = () => preview() ? null : S.user.id;
+function cardPeople(t, d) {
+  const ids = new Set(t.assign_all ? d.people.filter(m => m.status === 'active').map(m => m.id) : []);
+  d.tm.filter(r => r.task_id === t.id).forEach(r => ids.add(r.member_id));
+  d.tg.filter(r => r.task_id === t.id).forEach(r => d.gm.filter(g => g.group_id === r.group_id).forEach(g => ids.add(g.member_id)));
+  return [...ids];
+}
+// What is this card to the viewer? → { k: done | late | needs | mine | other, why, due, sent }
+function cardState(t, d) {
+  const me = meId(), p = d.projects.find(x => x.id === t.project_id) || {}, s = d.stages.find(x => x.id === t.stage_id) || {};
+  const ps = d.parts.filter(x => x.task_id === t.id), who = cardPeople(t, d);
+  const mine = !!me && (t.owner_id === me || who.includes(me));
+  const reviewer = !!me && !mine && (p.owner_id === me || s.owner_id === me);
+  const upcoming = ps.filter(x => new Date(x.deadline) > Date.now());
+  const due = t.due_at || (upcoming[0] || ps[ps.length - 1] || {}).deadline || null;
+  const subs = d.subs.filter(x => x.task_id === t.id);
+  const sentBy = new Set(subs.map(x => x.member_id));
+  const sent = ps.length > 0 && subs.length > 0 && (who.length ? who.every(m => ps.every(pt => subs.some(x => x.part_id === pt.id && x.member_id === m))) || (!mine && sentBy.size > 0) : true);
+  const days = due ? (new Date(due) - Date.now()) / 864e5 : null;
+  const base = { mine, due, sent, who, sentBy, ps };
+  if (t.done_at) return { ...base, k: (reviewer && (sent || (t.done_by && t.done_by !== t.owner_id))) ? 'checked' : 'done' };
+  if (mine && sent) return { ...base, k: 'sentmine' };   // sent: no longer hers to do (Gap, 2 Dec)
+  if (sent && reviewer) return { ...base, k: 'needs', why: 'to review' };
+  if (days !== null && days < 0 && !sent && (mine || reviewer)) return { ...base, k: 'late', why: 'overdue' };
+  if (reviewer && days !== null && days <= 7) return { ...base, k: 'needs', why: 'due ' + dayFmt(due) };
+  return { ...base, k: mine ? 'mine' : 'other' };
+}
+function cardFace(t, d, p) {
+  const c = cardState(t, d);
+  const owner = t.owner_id ? (d.name[t.owner_id] || '?') : (c.who.length === 1 ? d.name[c.who[0]] : c.who.length ? c.who.length + ' people' : '');
+  const when = c.k === 'checked' ? '✓ checked' : t.done_at ? '✅ done' : c.sent ? '⏳ sent' : c.due ? 'due ' + dayFmt(c.due) : 'no date';
+  const count = c.who.length > 1 && c.ps.length ? ` · ${c.sentBy.size}/${c.who.length} sent` : '';
+  return `<button class="pcard ${c.mine ? 'mine' : 'other'} ${c.k}" style="--pc:${esc(p.colour)}" data-card="${t.id}" data-i="${esc(initials(S.me?.name).slice(0, 1))}">
+    <b>${esc(t.title)}</b><small>${esc(owner)} · <span class="nowrap">${when}</span>${count}${t.status === 'draft' ? ' · draft' : ''}</small>
+    ${c.k === 'needs' ? `<span class="pflag">needs you · ${esc(c.why)}</span>` : ''}${c.k === 'late' ? '<span class="pflag late">overdue</span>' : ''}</button>`;
+}
+
+async function viewProjects() {
+  const my = S.seq;
+  const d = await loadProjects();
+  if (my !== S.seq) return;
+  const p = S.project && d.projects.find(x => x.id === S.project);
+  if (!p) { S.project = null; return projectList(d); }
+  const box = $view();
+  const total = d.tasks.filter(t => t.project_id === p.id), done = total.filter(t => t.done_at).length;
+  box.innerHTML = `<p class="row" style="justify-content:space-between"><button class="small" id="pj-back" style="flex:0 0 auto">← All projects</button>${isAdmin() ? `<button class="small" id="pj-edit" style="flex:0 0 auto">${S.editPlan ? 'Done editing' : '✏️ Edit plan'}</button>` : ''}</p>
+    <div class="pj-head" style="--pc:${esc(p.colour)}"><h2><span class="pdot"></span>${esc(p.name)}</h2>
+    <span class="dim">${p.kind === 'course' ? 'Course' : 'Study'} · owner ${esc(d.name[p.owner_id] || '—')} · ${done}/${total.length} cards done</span></div>
+    <p class="legend">Grey = someone else's, or already done or sent · tinted = yours to do · <span class="pflag">amber</span> = needs you · <span class="pflag late">red</span> = overdue. Tap a card to open it.</p>
+    <div id="pj-body"></div>`;
+  document.getElementById('pj-back').onclick = () => { S.project = null; S.editPlan = false; render(); };
+  const pe = document.getElementById('pj-edit'); if (pe) pe.onclick = () => { S.editPlan = !S.editPlan; render(); };
+  const body = document.getElementById('pj-body');
+  if (p.kind === 'course') courseGrid(body, p, d); else studyStages(body, p, d);
+  body.querySelectorAll('[data-card]').forEach(b => b.onclick = () => openCard(b.dataset.card, d));
+  body.querySelectorAll('[data-add]').forEach(b => b.onclick = () => cardForm(null, d, p, b.dataset.add, b.dataset.col || null));
+  body.querySelectorAll('[data-sstate]').forEach(sel => sel.onchange = () => guard(async () => {
+    must(await sb.from('stages').update({ state: sel.value }).eq('id', sel.dataset.sstate)); render();
+  }));
+}
+function projectList(d) {
+  const box = $view();
+  if (!d.projects.length) { box.innerHTML = '<div class="card"><p class="dim">No projects to show yet.</p></div>'; return; }
+  box.innerHTML = ['course', 'study'].map(kind => {
+    const ps = d.projects.filter(p => p.kind === kind);
+    if (!ps.length) return '';
+    return `<h2 class="pj-kind">${kind === 'course' ? 'Courses' : 'Studies'}</h2>` + ps.map(p => {
+      const ts = d.tasks.filter(t => t.project_id === p.id), done = ts.filter(t => t.done_at).length;
+      const st = ts.map(t => cardState(t, d).k), lit = st.filter(k => k === 'needs').length, late = st.filter(k => k === 'late').length;
+      const ss = d.stages.filter(s => s.project_id === p.id), now = ss.find(s => s.state === 'now');
+      const pct = p.kind === 'study' ? (ss.length ? Math.round(100 * ss.filter(s => s.state === 'done').length / ss.length) : 0) : (ts.length ? Math.round(100 * done / ts.length) : 0);
+      return `<button class="card pj-row" data-pj="${p.id}" style="--pc:${esc(p.colour)}"><span class="pj-title"><span class="pdot"></span><b>${esc(p.name)}</b></span>
+        <span class="dim">${p.kind === 'study' ? (now ? 'Now: ' + esc(now.name) : 'Not started') : `${ss.length} weeks · ${done}/${ts.length} cards done`}</span>
+        <span class="track"><i style="width:${pct}%"></i></span>
+        <span>${lit ? `<span class="pflag">${lit} need${lit > 1 ? '' : 's'} you</span>` : ''}${late ? `<span class="pflag late">${late} overdue</span>` : ''}</span></button>`;
+    }).join('');
+  }).join('');
+  box.querySelectorAll('[data-pj]').forEach(b => b.onclick = () => { S.project = b.dataset.pj; render(); scrollTo(0, 0); });
+}
+function courseGrid(box, p, d) {
+  const ss = d.stages.filter(s => s.project_id === p.id), ts = d.tasks.filter(t => t.project_id === p.id);
+  const add = (s, col) => isAdmin() && S.editPlan ? `<button class="padd" data-add="${s.id}" data-col="${col}" title="Add a card">＋</button>` : '';
+  const cell = (s, col) => ts.filter(t => t.stage_id === s.id && (t.col || 'Lecture') === col).map(t => cardFace(t, d, p)).join('') + add(s, col);
+  box.innerHTML = `<div class="grid-wrap"><table class="pgrid"><tr><th>Week</th>${GRID_COLS.map(c => `<th>${c}</th>`).join('')}</tr>
+    ${ss.map(s => `<tr><th class="wk">${esc(s.name)}${s.starts_on ? `<br><span class="dim">${dayFmt(s.starts_on + 'T12:00:00+07:00')}</span>` : ''}</th>
+      ${s.is_exam ? `<td colspan="3" data-col="Exam">${cell(s, 'Exam')}</td>` : GRID_COLS.map(c => `<td data-col="${c}">${cell(s, c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function studyStages(box, p, d) {
+  const ss = d.stages.filter(s => s.project_id === p.id), ts = d.tasks.filter(t => t.project_id === p.id);
+  const phases = [...new Set([...PHASES.filter(ph => ss.some(s => s.phase === ph)), ...ss.map(s => s.phase || 'Other')])];
+  S.openPhase = S.openPhase || {};
+  box.innerHTML = phases.map(ph => {
+    const st = ss.filter(s => (s.phase || 'Other') === ph), dn = st.filter(s => s.state === 'done').length;
+    const now = st.some(s => s.state === 'now'), key = p.id + ph;
+    const open = key in S.openPhase ? S.openPhase[key] : (now || st.some(s => ts.some(t => t.stage_id === s.id && !t.done_at)));
+    const pct = Math.round(100 * (dn + (now ? 0.5 : 0)) / Math.max(1, st.length));
+    return `<details class="phase" data-ph="${esc(key)}" ${open ? 'open' : ''}><summary><span class="ph-name">${esc(ph)}${now ? ' <span class="chip">now</span>' : ''}</span>
+      <span class="dim">${dn}/${st.length} stages</span><span class="track"><i style="width:${pct}%;background:${esc(p.colour)}"></i></span></summary>
+      ${st.map(s => { const cs = ts.filter(t => t.stage_id === s.id);
+        return `<div class="stage-row ${s.state}"><div class="stage-head"><span class="sdot ${s.state}">${s.state === 'done' ? '✓' : s.state === 'now' ? '●' : '○'}</span><b>${esc(s.name)}</b>
+          ${s.owner_id ? `<span class="dim">${esc(d.name[s.owner_id] || '')}</span>` : ''}
+          ${(isAdmin() || p.owner_id === meId()) ? `<select class="sstate" data-sstate="${s.id}">${['todo', 'now', 'done'].map(v => `<option ${s.state === v ? 'selected' : ''} value="${v}">${({ todo: 'to do', now: 'now', done: 'done' })[v]}</option>`).join('')}</select>` : ''}
+          ${isAdmin() && S.editPlan ? `<button class="padd" data-add="${s.id}" title="Add a card">＋</button>` : ''}</div>
+          ${cs.length ? `<div class="pcards">${cs.map(t => cardFace(t, d, p)).join('')}</div>` : ''}</div>`; }).join('')}</details>`;
+  }).join('');
+  box.querySelectorAll('details.phase').forEach(el => el.ontoggle = () => { S.openPhase[el.dataset.ph] = el.open; });
+}
+async function openCard(id, d) {
+  const t = d.tasks.find(x => x.id === id); if (!t) return;
+  const p = d.projects.find(x => x.id === t.project_id), s = d.stages.find(x => x.id === t.stage_id) || {}, c = cardState(t, d);
+  const boss = isAdmin() || p.owner_id === meId();
+  const canDone = !preview() && (boss || (t.owner_id === meId() && !c.ps.length));   // a card with parts is finished by submitting; marking done with evidence is for cards without parts
+  const assigned = c.who.includes(meId());
+  const partRows = c.ps.map(pt => `<li><b>${esc(pt.title)}</b> · due ${fmt(pt.deadline)}${c.who.length ? ' · ' + c.who.map(m => {
+      const sub = d.subs.filter(x => x.part_id === pt.id && x.member_id === m).sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))[0];
+      const st = sub ? (new Date(sub.submitted_at) > new Date(pt.deadline) ? 'late' : 'on-time') : (Date.now() > new Date(pt.deadline) ? 'missing' : 'pending');
+      return `<span class="s-${st}" title="${esc(d.name[m] || '')}: ${LABEL[st]}">${ICON[st]} ${esc((d.name[m] || '?').split(/\s+/)[0])}</span>`; }).join(' ') : ''}</li>`).join('');
+  let ev = '';
+  if (t.done_at) ev = `<div class="evidence"><b>✅ Done ${fmt(t.done_at)}${t.done_by ? ' by ' + esc(d.name[t.done_by] || '?') : ''}</b>
+    ${t.done_note ? `<pre class="text">${esc(t.done_note)}</pre>` : ''}${t.done_url ? `<p><a href="${esc(t.done_url)}" target="_blank" rel="noopener">${esc(t.done_url)}</a></p>` : ''}
+    ${t.done_file_path ? `<p><a href="#" id="cd-file">📎 ${esc(t.done_file_name || 'evidence file')}</a></p>` : ''}</div>`;
+  dialog(`<h2>${esc(t.title)}</h2>
+    <p class="dim">${esc(p.name)} › ${esc(s.name || '')}${t.col ? ' › ' + esc(t.col) : ''}<br>Owner: ${esc(d.name[t.owner_id] || '—')} · ${c.due ? 'due ' + fmt(c.due) : 'no date'}${t.status === 'draft' ? ' · <span class="chip">draft</span>' : ''}</p>
+    ${t.brief ? `<pre class="text">${esc(t.brief)}</pre>` : ''}${t.brief_url ? `<p><a href="${esc(t.brief_url)}" target="_blank" rel="noopener">Open the brief</a></p>` : ''}
+    ${partRows ? `<ul class="list">${partRows}</ul>` : ''}
+    ${assigned && c.ps.length ? '<p><button class="small" id="cd-submit">Open in My tasks to submit</button></p>' : ''}
+    ${ev}
+    ${canDone && !t.done_at ? `<details class="done-form" ${t.owner_id === meId() ? 'open' : ''}><summary><b>${boss && c.sent ? 'Mark checked' : 'Mark done'}</b></summary>
+      <p class="dim">${boss ? 'Evidence is optional for you.' : 'Add your evidence: a note, a link or a file (at least one).'}</p>
+      <label>Note</label><textarea id="cd-note" maxlength="4000" placeholder="What was done, where it is"></textarea>
+      <label>Link</label><input id="cd-url" placeholder="https://…">
+      <label>File (up to 20 MB)</label><input type="file" id="cd-fileup">
+      <p><button class="primary" id="cd-done">${boss && c.sent ? 'Mark checked' : 'Mark done'}</button></p></details>` : ''}
+    ${t.done_at && (boss || t.owner_id === meId()) && !preview() ? '<p><button class="small" id="cd-reopen">Reopen</button></p>' : ''}
+    ${isAdmin() ? `<p class="row" style="flex:0"><button class="small" id="cd-edit">✏️ Edit card</button><button class="small" id="cd-parts">Parts and people</button></p>` : ''}`);
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  on('cd-file', (e) => { e.preventDefault(); guard(() => download('submissions', t.done_file_path, t.done_file_name || 'evidence')); });
+  on('cd-submit', () => { document.getElementById('dlg').close(); S.tab = 'tasks'; S.taskView = 'mine'; render(); });
+  on('cd-reopen', () => guard(async () => { must(await sb.rpc('reopen_card', { card: t.id })); document.getElementById('dlg').close(); render(); }));
+  on('cd-edit', () => { document.getElementById('dlg').close(); cardForm(t, d, p); });
+  on('cd-parts', () => guard(async () => { document.getElementById('dlg').close(); const td = await loadTasks(); taskForm(td.tasks.find(x => x.id === t.id), td, ...(await formLists())); }));
+  on('cd-done', () => guard(async () => {
+    const b = document.getElementById('cd-done');
+    const note = document.getElementById('cd-note').value.trim(), url = document.getElementById('cd-url').value.trim(), file = document.getElementById('cd-fileup').files[0];
+    if (!boss && !note && !url && !file) throw new Error('Add a note, a link or a file as evidence first.');
+    if (file && file.size > MAX) throw new Error('File is over 20 MB. Put it in your Drive and paste the link instead.');
+    b.disabled = true; b.textContent = 'Saving…';
+    try {
+      let path = null, name = null;
+      if (file) {
+        path = `${t.id}/${S.user.id}/evidence-${Date.now()}${safeExt(file.name)}`; name = file.name;
+        must(await sb.storage.from('submissions').upload(path, file, { contentType: file.type || 'application/octet-stream' }));
+      }
+      must(await sb.rpc('mark_card_done', { card: t.id, note: note || null, url: url || null, file_path: path, file_name: name }));
+      document.getElementById('dlg').close(); flash('Marked done ✅'); render();
+    } finally { b.disabled = false; }
+  }));
+}
+// Admin: add or edit a card's face (title, owner, date, place). Parts and assignees use the full task form.
+function cardForm(t, d, p, stageId, col) {
+  const ss = d.stages.filter(s => s.project_id === p.id);
+  const sid = t ? t.stage_id : stageId, cur = t ? t.col : col;
+  const ppl = d.people.filter(m => ['active', 'invited'].includes(m.status)).sort((a, b) => a.name.localeCompare(b.name));
+  dialog(`<h2>${t ? 'Edit card' : 'New card'}</h2><p class="dim">${esc(p.name)}</p>
+    <label>Title</label><input id="cf-title" maxlength="120" value="${esc(t?.title || '')}">
+    <label>${p.kind === 'course' ? 'Week' : 'Stage'}</label><select id="cf-stage">${ss.map(s => `<option value="${s.id}" ${s.id === sid ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+    ${p.kind === 'course' ? `<label>Column</label><select id="cf-col">${[...GRID_COLS, 'Exam'].map(c => `<option ${c === cur ? 'selected' : ''}>${c}</option>`).join('')}</select>` : ''}
+    <label>Owner (who does it)</label><select id="cf-owner"><option value="">—</option>${ppl.map(m => `<option value="${m.id}" ${m.id === (t ? t.owner_id : S.user.id) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
+    <label>Date on the card (optional if it has parts)</label><input type="date" id="cf-due" value="${t?.due_at ? bkkDate(t.due_at) : ''}">
+    <label>Status</label><select id="cf-status">${['open', 'draft', 'closed'].map(s => `<option ${((t?.status) || 'open') === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
+    <p class="dim">Draft = only admins see it. Open = everyone in the project sees the card.</p>
+    <p class="row" style="flex:0"><button class="primary" id="cf-save">Save</button>${t ? '<button id="cf-del" class="danger">Delete card</button>' : ''}</p>`);
+  document.getElementById('cf-save').onclick = () => guard(async () => {
+    const v = (id) => { const el = document.getElementById(id); return el ? el.value.trim() : null; };
+    const rec = { title: v('cf-title'), stage_id: v('cf-stage'), col: p.kind === 'course' ? v('cf-col') : null, owner_id: v('cf-owner') || null,
+      due_at: v('cf-due') ? endOfDay(v('cf-due')) : null, status: v('cf-status') };
+    if (!rec.title) throw new Error('Give the card a title.');
+    if (t) must(await sb.from('tasks').update(rec).eq('id', t.id)); else must(await sb.from('tasks').insert(rec));
+    document.getElementById('dlg').close(); flash('Saved ✅'); render();
+  });
+  const del = document.getElementById('cf-del');
+  if (del) del.onclick = () => guard(async () => {
+    if (!confirm(`Delete the card "${t.title}"? Its parts and any submissions go too.`)) return;
+    must(await sb.from('tasks').delete().eq('id', t.id)); document.getElementById('dlg').close(); render();
   });
 }
 
@@ -946,7 +1154,8 @@ async function viewChat() {
     sb.from('messages').select('id').eq('author_id', S.user.id).order('created_at', { ascending: false }).limit(500)]).then(rs => rs.map(must));
   if (my !== S.seq) return;
   chans = chans.filter(c => seesGroup(c.group_id));
-  const C = S.chat = { L, chans, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
+  const picks = isAdmin() ? must(await sb.from('channel_members').select('*')) : [];
+  const C = S.chat = { L, chans, picks, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
     mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null };
   if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
   // phones show either the channel list or one channel (Discord mobile); the list alone opens nothing and marks nothing read
@@ -954,7 +1163,7 @@ async function viewChat() {
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
-        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${scopeChip(chans.find(c => c.id === S.chan).group_id, L)}Gap can read every group channel.</span></div>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Gap can read every channel.</span>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel" style="margin-left:auto">⚙</button>' : ''}</div>
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
         <div class="comp-row"><label class="attach" title="Attach a file">＋<input type="file" id="m-file" hidden></label>
@@ -976,6 +1185,7 @@ async function viewChat() {
     .subscribe();
   if (!S.chan || C.listOnly) return;
   document.getElementById('back').onclick = () => { S.chatPane = 'list'; render(); };
+  const ce = document.getElementById('ch-edit'); if (ce) ce.onclick = () => guard(() => channelForm(chans.find(c => c.id === S.chan)));
   const mine = must(await sb.from('channel_reads').select('last_read_at').eq('channel_id', S.chan));
   C.lastRead = mine[0]?.last_read_at || null;
   C.msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100)).reverse();
@@ -1001,18 +1211,34 @@ function renderSide() {
   side.innerHTML = (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
   side.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; S.chatPane = 'chat'; render(); });
   side.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { C.collapsed[b.dataset.cat] = !C.collapsed[b.dataset.cat]; renderSide(); });
-  if (isAdmin()) document.getElementById('c-new').onclick = () => {
-    const secs = [...new Set(['Lab', 'Courses', 'Projects', ...C.chans.map(c => c.category || 'Lab')])];
-    dialog(`<h2>New channel</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. RA">
-      <label>Section in the sidebar</label><input id="c-cat" list="c-cats" maxlength="40" value="Lab"><datalist id="c-cats">${secs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
-      <label>Who's in it (only they see it)</label><select id="c-to"><option value="">Everyone in the lab</option>${C.L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
-      <p><button class="primary" id="c-add">Create</button></p>`);
-    document.getElementById('c-add').onclick = () => guard(async () => {
-      const name = document.getElementById('c-name').value.trim(); if (!name) throw new Error('Name the channel.');
-      const c = must(await sb.from('channels').insert({ name, category: document.getElementById('c-cat').value.trim() || 'Lab', group_id: document.getElementById('c-to').value || null }).select('id').single());
-      document.getElementById('dlg').close(); S.chan = c.id; S.chatPane = 'chat'; render();
-    });
-  };
+  if (isAdmin()) document.getElementById('c-new').onclick = () => channelForm(null);
+}
+// New or edit channel (admin). "Who's in it": everyone, one group, or hand-picked people (Gap, 2 Dec 2026), changeable later.
+async function channelForm(ch) {
+  const C = S.chat;
+  const secs = [...new Set(['Lab', 'Courses', 'Projects', ...C.chans.map(c => c.category || 'Lab')])];
+  const people = must(await sb.from('members').select('id,name,status').in('status', ['active', 'invited']).order('name'));
+  const picked = new Set(ch ? C.picks.filter(x => x.channel_id === ch.id).map(x => x.member_id) : []);
+  const who = picked.size ? 'pick' : (ch?.group_id || '');
+  dialog(`<h2>${ch ? 'Edit channel' : 'New channel'}</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. RA" value="${esc(ch?.name || '')}">
+    <label>Section in the sidebar</label><input id="c-cat" list="c-cats" maxlength="40" value="${esc(ch?.category || 'Lab')}"><datalist id="c-cats">${secs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <label>Who's in it (only they see it; admins see every channel)</label><select id="c-to"><option value="">Everyone in the lab</option>
+      ${C.L.groups.map(g => `<option value="${g.id}" ${who === g.id ? 'selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}
+      <option value="pick" ${who === 'pick' ? 'selected' : ''}>Pick people…</option></select>
+    <div id="c-people" ${who === 'pick' ? '' : 'hidden'} class="pick-list">${people.filter(m => m.id !== S.user.id).map(m => `<label style="color:inherit"><input type="checkbox" class="c-p" value="${m.id}" style="width:auto" ${picked.has(m.id) ? 'checked' : ''}> ${esc(m.name)}${m.status === 'invited' ? ' <span class="dim">(invited)</span>' : ''}</label>`).join('')}</div>
+    <p><button class="primary" id="c-add">${ch ? 'Save' : 'Create'}</button></p>`);
+  const to = document.getElementById('c-to');
+  to.onchange = () => { document.getElementById('c-people').hidden = to.value !== 'pick'; };
+  document.getElementById('c-add').onclick = () => guard(async () => {
+    const name = document.getElementById('c-name').value.trim(); if (!name) throw new Error('Name the channel.');
+    const pick = to.value === 'pick', ids = pick ? [...document.querySelectorAll('.c-p:checked')].map(x => x.value) : [];
+    if (pick && !ids.length) throw new Error('Pick at least one person.');
+    const rec = { name, category: document.getElementById('c-cat').value.trim() || 'Lab', group_id: pick ? null : (to.value || null) };
+    const id = ch ? (must(await sb.from('channels').update(rec).eq('id', ch.id)), ch.id) : must(await sb.from('channels').insert(rec).select('id').single()).id;
+    must(await sb.from('channel_members').delete().eq('channel_id', id));
+    if (ids.length) must(await sb.from('channel_members').insert(ids.map(m => ({ channel_id: id, member_id: m }))));
+    document.getElementById('dlg').close(); S.chan = id; S.chatPane = 'chat'; render();
+  });
 }
 
 // Mentions are stored as <@member id> (as Discord does) and typed as @Full Name.
