@@ -177,3 +177,14 @@ test('D4 a folder with files or sub-folders cannot be deleted; an empty one can'
   assert.equal((await as(U.m1, 'delete from public.library_folders where id = $1 returning 1', [sub.id])).length, 0);
   assert.equal((await as(U.lead, 'delete from public.library_folders where id = $1 returning 1', [sub.id])).length, 1);
 }));
+
+// ---------- Chat sidebar sections (Gap 2 Dec: Lab / Courses / Projects); who sees a channel is still its group ----------
+test('K1 channels carry a sidebar section; only the admin sets it; a member never sees channels of groups they are not in', () => withTx(async ({ as, refused }) => {
+  const [c] = await as(U.admin, "insert into public.channels (name, group_id, category) values ('How to AI', $1, 'Courses') returning category, name", [G.g2]);
+  assert.equal(c.category, 'Courses'); assert.equal(c.name, 'How to AI');                     // capitals kept
+  const [d] = await as(U.admin, "insert into public.channels (name, group_id) values ('General', null) returning category");
+  assert.equal(d.category, 'Lab');                                                             // default section
+  assert.equal((await as(U.lead, "update public.channels set category = 'Projects' returning 1")).length, 0);
+  await refused(as(U.admin, "insert into public.channels (name, category) values ('x', $1)", ['y'.repeat(41)]));
+  assert.deepEqual((await as(U.m1, "select name from public.channels where name in ('How to AI', 'General')")).map(r => r.name), ['General']);
+}));

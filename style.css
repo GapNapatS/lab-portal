@@ -242,3 +242,13 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
 .dv.grid .dv-more{position:absolute;top:6px;right:6px}
 .dv > p{grid-column:1/-1}
 @media (max-width:720px){.dv.list .dv-sub{display:none}.dv.list .dv-item{grid-template-columns:32px 1fr 34px}}
+/* Gap 2 Dec: on wider screens the five tabs sit in the middle of the top bar (phones keep the bottom bar) */
+@media (min-width:721px){
+  body.app{padding-bottom:0}
+  .bar{top:0;bottom:auto;left:50%;right:auto;transform:translateX(-50%);height:57px;border-top:0;background:none;padding:0;gap:4px;z-index:6}
+  .bar button{flex:0 0 auto;max-width:none;flex-direction:row;gap:6px;font-size:.9rem;padding:8px 14px}
+  .bar button .ic{font-size:1.1rem}
+  .bar button.on{background:var(--chip)}
+  .bar .create{width:40px;height:34px;font-size:1.3rem;margin:0 6px}
+  .people{height:calc(100vh - 57px)}
+}

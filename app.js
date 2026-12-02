@@ -270,7 +270,7 @@ async function viewWho(box) {
   box.innerHTML = `<p class="legend">✅ on time · 🟧 late · ❌ missing · ⏳ not yet due · — not assigned. Tap ✅ or 🟧 to open. ${missing ? `<b class="s-missing">${missing} missing</b>` : ''}</p>` +
     (shown.length ? shown.map(t => {
       const ps = d.parts.filter(p => p.task_id === t.id);
-      const who = t.assign_all ? 'whole lab' : [...d.tg.filter(r => r.task_id === t.id).map(r => (groups.find(g => g.id === r.group_id) || {}).name),
+      const who = t.assign_all ? 'the whole lab' : [...d.tg.filter(r => r.task_id === t.id).map(r => (groups.find(g => g.id === r.group_id) || {}).name),
         ...d.tm.filter(r => r.task_id === t.id).map(r => (people.find(m => m.id === r.member_id) || {}).name)].filter(Boolean).join(', ') || 'nobody yet';
       return `<div class="card"><h2>${esc(t.title)} <span class="chip">${t.status}</span>${t.mode === 'group' ? '<span class="chip">group</span>' : ''}</h2>
         <p class="dim">For: ${esc(who)} · ${ps.map(p => esc(p.title) + ' due ' + fmt(p.deadline)).join(' · ') || 'no parts yet'}</p>
@@ -513,8 +513,8 @@ async function lookups() {
   return { gname: Object.fromEntries(groups.map(g => [g.id, g.name])), groups, name: Object.fromEntries(names.map(n => [n.id, n.name])) };
 }
 // Where I may post: admin = whole lab + every group; lead = groups they lead.
-const targetSelect = (id, groups) => `<select id="${id}">${isAdmin() ? '<option value="">Whole lab</option>' : ''}${groups.filter(g => isAdmin() || S.leadOf.includes(g.id)).map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>`;
-const scopeChip = (gid, L) => `<span class="chip">${gid ? esc(L.gname[gid] || 'group') : 'whole lab'}</span>`;
+const targetSelect = (id, groups) => `<select id="${id}">${isAdmin() ? '<option value="">Lab (everyone)</option>' : ''}${groups.filter(g => isAdmin() || S.leadOf.includes(g.id)).map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>`;
+const scopeChip = (gid, L) => `<span class="chip">${gid ? esc(L.gname[gid] || 'group') : 'Lab'}</span>`;
 const safeExt = (n) => ((/\.[A-Za-z0-9]{1,6}$/.exec(n) || [''])[0]).toLowerCase();
 async function download(bucket, path, name) {
   const u = must(await sb.storage.from(bucket).createSignedUrl(path, 300, { download: name || true }));
@@ -583,7 +583,7 @@ async function viewNews() {
     const name = L.name[a.author_id] || 'Former member', own = !preview() && a.author_id === S.user.id;
     return `<article class="fb-card" data-post="${a.id}">
       <div class="fb-head">${av(a.author_id || '', name)}<div class="fb-who"><b>${esc(name)}</b>
-        <span class="dim" title="${esc(fmt(a.created_at))}">${ago(a.created_at)}${a.edited_at ? ' · edited' : ''} · ${a.group_id ? '👥 ' + esc(L.gname[a.group_id] || 'group') : '🌐 Whole lab'}</span></div>
+        <span class="dim" title="${esc(fmt(a.created_at))}">${ago(a.created_at)}${a.edited_at ? ' · edited' : ''} · ${a.group_id ? '👥 ' + esc(L.gname[a.group_id] || 'group') : '🌐 Lab'}</span></div>
         ${own || isAdmin() ? `<button class="fb-more" data-more="${a.id}" aria-label="Post options">⋯</button>` : ''}</div>
       <div class="fb-body"><h2>${esc(a.title)}</h2>${a.body ? `<div class="fb-text">${esc(a.body)}</div>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}</div>
       ${photoGrid(photos.filter(p => p.announcement_id === a.id), urls)}
@@ -677,7 +677,7 @@ function watchSeen() {
   $view().querySelectorAll('[data-post]').forEach(el => S.obs.observe(el));
 }
 
-/// ---------- Files like Google Drive: drives (Whole lab + each group), folders, breadcrumb, search, icons, grid/list ----------
+// ---------- Files like Google Drive: drives (Whole lab + each group), folders, breadcrumb, search, icons, grid/list ----------
 const FICON = [[/\.pdf$/i, '📕'], [/\.(docx?|odt|rtf)$/i, '📘'], [/\.(xlsx?|csv|ods|sav)$/i, '📗'], [/\.(pptx?|key|odp)$/i, '📙'],
   [/\.(png|jpe?g|gif|webp|heic|svg)$/i, '🖼️'], [/\.(mp4|mov|avi|mkv|webm)$/i, '🎬'], [/\.(mp3|wav|m4a|ogg)$/i, '🎵'], [/\.(zip|rar|7z|gz)$/i, '🗜️']];
 const ficon = (n) => (FICON.find(([r]) => r.test(n || '')) || [0, '📄'])[1];
@@ -688,12 +688,12 @@ async function viewFiles() {
   const [folders, files, mine] = await Promise.all([sb.from('library_folders').select('*').order('name'),
     sb.from('library_files').select('*').order('title'), sb.from('group_members').select('group_id').eq('member_id', S.user.id)]).then(rs => rs.map(must));
   const myG = preview() ? S.viewAs.groups : mine.map(r => r.group_id);
-  const drives = [{ gid: null, name: 'Whole lab' }, ...L.groups.filter(g => isAdmin() || myG.includes(g.id)).map(g => ({ gid: g.id, name: g.name }))];
+  const drives = [{ gid: null, name: 'Lab' }, ...L.groups.filter(g => isAdmin() || myG.includes(g.id)).map(g => ({ gid: g.id, name: g.name }))];
   const fo = folders.filter(f => seesGroup(f.group_id)), fi = files.filter(f => seesGroup(f.group_id));
   const D = S.drive = S.drive || { gid: undefined, folder: null };
   const view = fileViewPref(), q = (S.fileSearch || '').trim().toLowerCase();
   const canEdit = (gid) => isAdmin() || (gid && S.leadOf.includes(gid));
-  const dname = (gid) => gid ? (L.gname[gid] || 'Group') : 'Whole lab';
+  const dname = (gid) => gid ? (L.gname[gid] || 'Group') : 'Lab';
   const pathOf = (fid) => { const out = []; let f = fo.find(x => x.id === fid); while (f) { out.unshift(f); f = fo.find(x => x.id === f.parent_id); } return out; };
   const item = (kind, x) => {
     const name = kind === 'folder' ? x.name : x.title, sub = kind === 'folder' ? 'Folder' : `${esc(L.name[x.uploaded_by] || '')} · ${fmt(x.created_at)}${x.file_size ? ' · ' + kb(x.file_size) : ''}`;
@@ -709,7 +709,7 @@ async function viewFiles() {
     crumbs = `<span>Search results for “${esc(S.fileSearch)}”</span>`;
   } else if (D.gid === undefined) {
     body = drives.map(d => `<div class="dv-item drive" data-drive="${d.gid || ''}" tabindex="0"><span class="dv-ic">🗂️</span><span class="dv-name">${esc(d.name)}</span>
-      <span class="dv-sub dim">${fi.filter(f => (f.group_id || null) === d.gid).length} files</span></div>`).join('');
+      <span class="dv-sub dim">${fi.filter(f => (f.group_id || null) === d.gid).length + fo.filter(f => (f.group_id || null) === d.gid).length} items</span></div>`).join('');
     crumbs = '<b>Files</b>';
   } else {
     const ff = fo.filter(f => (f.group_id || null) === D.gid && (f.parent_id || null) === D.folder), fl = fi.filter(f => (f.group_id || null) === D.gid && (f.folder_id || null) === D.folder);
@@ -758,20 +758,27 @@ async function viewFiles() {
   if (nb) nb.onclick = () => {
     dialog(`<div class="choose"><button id="dv-mk"><span class="big">📁</span><span><b>New folder</b><small>Inside ${esc(D.folder ? pathOf(D.folder).at(-1).name : dname(D.gid))}</small></span></button>
       <button id="dv-pick"><span class="big">⬆️</span><span><b>Upload files</b><small>Up to 20 MB each</small></span></button></div>`);
-    document.getElementById('dv-mk').onclick = () => guard(async () => { const name = (prompt('Folder name') || '').trim(); if (!name) return;
-      must(await sb.from('library_folders').insert({ name, group_id: D.gid, parent_id: D.folder })); document.getElementById('dlg').close(); render(); });
+    document.getElementById('dv-mk').onclick = () => {
+      dialog(`<h2>📁 New folder</h2><input id="dv-fname" maxlength="120" value="Untitled folder"><p><button class="primary" id="dv-fmake">Create</button></p>`);
+      const i = document.getElementById('dv-fname'); i.focus(); i.select();
+      const make = () => guard(async () => { const name = i.value.trim(); if (!name) return;
+        must(await sb.from('library_folders').insert({ name, group_id: D.gid, parent_id: D.folder })); document.getElementById('dlg').close(); render(); });
+      document.getElementById('dv-fmake').onclick = make; i.onkeydown = (e) => { if (e.key === 'Enter') make(); };
+    };
     document.getElementById('dv-pick').onclick = () => { document.getElementById('dlg').close(); up.click(); };
   };
   if (up) up.onchange = () => guard(async () => {
     const list = [...up.files]; if (!list.length) return;
     const big = list.find(f => f.size > MAX); if (big) throw new Error(`"${big.name}" is over 20 MB. Share a Drive link in an announcement instead.`);
-    flash(`Uploading ${list.length} file(s)…`);
-    for (const [i, f] of list.entries()) {
+    const bar = document.createElement('div'); bar.className = 'msg'; $app.prepend(bar);
+    let ok = 0;
+    try { for (const [i, f] of list.entries()) {
+      bar.textContent = `Uploading ${i + 1} of ${list.length}: ${f.name}…`;
       const key = `${D.gid || 'lab'}/${Date.now()}-${i}${safeExt(f.name)}`;
       must(await sb.storage.from('library').upload(key, f, { contentType: f.type || 'application/octet-stream' }));
       must(await sb.from('library_files').insert({ title: f.name.replace(/\.[^.]+$/, ''), file_path: key, file_name: f.name, file_size: f.size, group_id: D.gid, folder_id: D.folder }));
-    }
-    flash('Uploaded ✅'); render();
+      ok++;
+    } } finally { bar.remove(); if (ok) flash(ok === list.length ? `Uploaded ${ok} ✅` : `Uploaded ${ok} of ${list.length}; the rest failed (see the message below)`, ok < list.length); render(); }
   });
 }
 // ---------- Chat (Discord-style, slice 1: sidebar with categories, unread + mentions, grouping, replies, reactions, edit/delete) ----------
@@ -827,10 +834,11 @@ async function viewChat() {
 }
 
 function renderSide() {
-  const C = S.chat, cats = [[null, 'Whole lab'], ...C.L.groups.map(g => [g.id, g.name])];
-  const html = cats.map(([gid, label]) => {
-    const list = C.chans.filter(c => (c.group_id || null) === gid); if (!list.length) return '';
-    const key = gid || 'lab', shut = C.collapsed[key];
+  const C = S.chat, ORDER = ['Lab', 'Courses', 'Projects'];
+  const cats = [...new Set(C.chans.map(c => c.category || 'Lab'))].sort((a, b) => ((ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99)) || a.localeCompare(b));
+  const html = cats.map((label) => {
+    const list = C.chans.filter(c => (c.category || 'Lab') === label); if (!list.length) return '';
+    const key = label, shut = C.collapsed[key];
     return `<div class="cat"><button class="cat-head" data-cat="${key}">${shut ? '›' : '⌄'} ${esc(label)}</button>
       ${list.filter(c => !shut || c.id === S.chan || C.unread[c.id]?.m).map(c => {
         const u = C.unread[c.id] || { n: 0, m: 0 }, on = c.id === S.chan && !C.listOnly;
@@ -842,12 +850,14 @@ function renderSide() {
   side.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; S.chatPane = 'chat'; render(); });
   side.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { C.collapsed[b.dataset.cat] = !C.collapsed[b.dataset.cat]; renderSide(); });
   if (isAdmin()) document.getElementById('c-new').onclick = () => {
-    dialog(`<h2>New channel</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. ra-chat">
-      <label>Who's in it</label><select id="c-to"><option value="">Whole lab</option>${C.L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
+    const secs = [...new Set(['Lab', 'Courses', 'Projects', ...C.chans.map(c => c.category || 'Lab')])];
+    dialog(`<h2>New channel</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. RA">
+      <label>Section in the sidebar</label><input id="c-cat" list="c-cats" maxlength="40" value="Lab"><datalist id="c-cats">${secs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+      <label>Who's in it (only they see it)</label><select id="c-to"><option value="">Everyone in the lab</option>${C.L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
       <p><button class="primary" id="c-add">Create</button></p>`);
     document.getElementById('c-add').onclick = () => guard(async () => {
-      const name = document.getElementById('c-name').value.trim().toLowerCase().replace(/\s+/g, '-'); if (!name) throw new Error('Name the channel.');
-      const c = must(await sb.from('channels').insert({ name, group_id: document.getElementById('c-to').value || null }).select('id').single());
+      const name = document.getElementById('c-name').value.trim(); if (!name) throw new Error('Name the channel.');
+      const c = must(await sb.from('channels').insert({ name, category: document.getElementById('c-cat').value.trim() || 'Lab', group_id: document.getElementById('c-to').value || null }).select('id').single());
       document.getElementById('dlg').close(); S.chan = c.id; S.chatPane = 'chat'; render();
     });
   };

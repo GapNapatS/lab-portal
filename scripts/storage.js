@@ -37,7 +37,7 @@ const api = async (method, p, body, type) => { const r = await fetch(URL + '/sto
     const place = (p, make) => {
       const [d, ...rest] = (p || '').split('/').map(s => s.trim()).filter(Boolean);
       if (!d) throw new Error('give a place like "Whole lab/Papers"');
-      const g = /^whole lab$/i.test(d) ? null : groups.find(x => x.name.toLowerCase() === d.toLowerCase());
+      const g = /^(whole )?lab$/i.test(d) ? null : groups.find(x => x.name.toLowerCase() === d.toLowerCase());
       if (g === undefined) throw new Error('no drive called ' + d);
       let folder = null; const missing = [];
       for (const name of rest) {
