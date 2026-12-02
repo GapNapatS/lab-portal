@@ -131,7 +131,8 @@ function render() {
   const bar = document.getElementById('bar'); bar.hidden = false;
   bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
     ? (canCreate() ? '<button class="create" id="create" aria-label="Create" title="Create">＋</button>' : '')
-    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" title="${l}" aria-label="${l}"><span class="ic">${ic}</span>${l}</button>`).join('');
+    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" title="${l}" aria-label="${l}"><span class="ic">${ic}</span>${l}${S.bd?.[k] ? `<span class="tab-badge">${S.bd[k] > 99 ? '99+' : S.bd[k]}</span>` : ''}</button>`).join('');
+  refreshBadges();
   bar.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.compose = null; render(); scrollTo(0, 0); });
   if (canCreate()) document.getElementById('create').onclick = createChooser;
   $app.innerHTML = (preview() ? `<div class="preview-banner"><b>👀 Student view: what ${esc(S.viewAs.label)} sees. Nothing is saved.</b><button class="small" id="pv-exit">Exit</button></div>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
@@ -1611,6 +1612,28 @@ async function sigSign(r, names) {
     } finally { btn.disabled = false; btn.textContent = 'Sign and send back'; }
   });
 }
+
+// Red counts on the bottom bar: tasks waiting on me, unread chat, unseen news (at most one check every 15 s)
+async function refreshBadges() {
+  if (preview() || !S.user || (S.bdAt && Date.now() - S.bdAt < 15000)) return;
+  S.bdAt = Date.now();
+  try {
+    const [d, subs, un, seen, ann] = await Promise.all([loadTasks(), sb.from('submissions').select('part_id').eq('member_id', S.user.id), sb.rpc('channel_unread'),
+      sb.rpc('my_seen_ids'), sb.from('announcements').select('id,author_id')]);
+    const done = new Set((subs.data || []).map(x => x.part_id));
+    const tasks = d.tasks.filter(t => t.status === 'open' && assignedToMe(t, d) && d.parts.some(p => p.task_id === t.id && !done.has(p.id))).length;
+    const chat = (un.data || []).reduce((n, r) => n + Number(r.unread || 0), 0);
+    const seenIds = new Set(seen.data || []);
+    const news = (ann.data || []).filter(a => !seenIds.has(a.id) && a.author_id !== S.user.id).length;
+    const bd = { tasks, chat, news };
+    if (JSON.stringify(bd) !== JSON.stringify(S.bd)) {
+      S.bd = bd;
+      document.querySelectorAll('#bar [data-tab]').forEach(b => { b.querySelector('.tab-badge')?.remove(); const n = bd[b.dataset.tab];
+        if (n) b.insertAdjacentHTML('beforeend', `<span class="tab-badge">${n > 99 ? '99+' : n}</span>`); });
+    }
+  } catch (e) { /* badges are a nicety; never break the page */ }
+}
+setInterval(() => { S.bdAt = 0; refreshBadges(); }, 60000);
 
 // ---------- Icons instead of emoji in the interface (Yanida's #bugs suggestion, Gap 2 Dec 2026: "emojis all around is a bit odd") ----------
 // Interface text keeps its emoji characters in the code; this swaps them for line icons (inline SVG, drawn in the current text colour) after every render.

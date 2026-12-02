@@ -372,3 +372,7 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 
 /* M4: line icons replace interface emoji */
 svg.ico{width:1.1em;height:1.1em;vertical-align:-0.18em;flex:none;display:inline-block}
+
+/* M5: red counts on the bottom bar */
+#bar [data-tab]{position:relative}
+.tab-badge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#d92d20;color:#fff;font-size:.68rem;font-weight:700;line-height:18px;text-align:center;box-sizing:border-box}
