@@ -1330,9 +1330,9 @@ function renderMsgs(toBottom) {
   const mk = C.msgs.reduce((k, m, i) => (m.body || '').startsWith(DIGEST_MARK) ? i : k, -1);
   let html;
   if (mk >= 0) {
-    const before = C.msgs.slice(0, mk), marker = C.msgs[mk];   // the marker message itself stays visible, with its date line, right after the fold
-    html = (before.length ? `<details class="hist" ${C.histOpen ? 'open' : ''}><summary>History: ${before.length} earlier message${before.length > 1 ? 's' : ''}, already worked on</summary>${build(before)}</details>` : '')
-      + build(C.msgs.slice(mk));
+    const before = C.msgs.slice(0, mk + 1);   // the marker goes INTO the fold (Gap, 2 Dec: no visible "digested" message; it stays in the database for the next AI)
+    html = (mk > 0 ? `<details class="hist" ${C.histOpen ? 'open' : ''}><summary>History: ${mk} earlier message${mk > 1 ? 's' : ''}, already worked on</summary>${build(before)}</details>` : '')
+      + build(C.msgs.slice(mk + 1));
   } else html = build(C.msgs);
   box.innerHTML = (C.more ? '<div class="older"><button class="small" id="older">Load older messages</button></div>' : '') + (html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>');
   const hd = box.querySelector('details.hist'); if (hd) hd.ontoggle = () => { C.histOpen = hd.open; };
