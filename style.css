@@ -369,3 +369,6 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 .dv-item.flash{background:rgba(88,101,242,.18)}
 .sig-row{list-style:none;padding:8px 0;border-top:1px solid var(--line)}.sig .list{padding:0;margin:0}
 #typing{min-height:1.2em}
+
+/* M4: line icons replace interface emoji */
+svg.ico{width:1.1em;height:1.1em;vertical-align:-0.18em;flex:none;display:inline-block}
