@@ -1252,14 +1252,18 @@ async function channelForm(ch) {
 const showMentions = (body, L) => esc(body)
   .replace(/&lt;@everyone&gt;/g, '<span class="mention me">@everyone</span>')
   .replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`)
+  .replace(/&lt;#c:([0-9a-f-]{36})&gt;/g, (_, id) => { const c = S.chat?.chans?.find(x => x.id === id); return c ? `<a href="#" class="flink" data-cid="${id}" title="Go to channel">#${esc(c.name)}</a>` : '<span class="dim">#private-channel</span>'; })
   .replace(/&lt;#f:([0-9a-f-]{36})&gt;/g, (_, id) => `<a href="#" class="flink" data-fid="${id}" title="Open in Files">📎 ${esc(S.chat?.files?.[id]?.title || 'a file')}</a>`)
   .replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer" class="ext">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)} ↗</a>`);
 const toTyped = (body, L) => (body || '').replace(/<@everyone>/g, '@everyone').replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'))
-  .replace(/<#f:([0-9a-f-]{36})>/g, (_, id) => '📎 ' + (S.chat?.files?.[id]?.title || 'file'));
+  .replace(/<#f:([0-9a-f-]{36})>/g, (_, id) => '📎 ' + (S.chat?.files?.[id]?.title || 'file'))
+  .replace(/<#c:([0-9a-f-]{36})>/g, (_, id) => '#' + (S.chat?.chans?.find(x => x.id === id)?.name || 'channel'));
 function toStored(text, L) {
   const names = Object.entries(L.name).sort((a, b) => b[1].length - a[1].length);
   if (isAdmin()) text = text.split('@everyone').join('<@everyone>');
   for (const [id, n] of names) text = text.split('@' + n).join(`<@${id}>`);
+  for (const c of [...(S.chat?.chans || [])].sort((a, b) => b.name.length - a.name.length))
+    text = text.replace(new RegExp('(^|\\s)#' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s.,!?;:])', 'g'), (_, pre) => pre + `<#c:${c.id}>`);
   for (const [t, id] of Object.entries(S.chat?.links || {}).sort((a, b) => b[0].length - a[0].length)) text = text.split('📎 ' + t).join(`<#f:${id}>`);
   return text;
 }
@@ -1381,6 +1385,7 @@ function bindChat() {
   box.onclick = (e) => guard(async () => {
     const el = e.target, row = el.closest('.m'), mid = row?.dataset.mid;
     if (el.closest('#older')) return loadOlder();
+    if (el.closest('[data-cid]')) { e.preventDefault(); S.chan = el.closest('[data-cid]').dataset.cid; S.chatPane = 'chat'; render(); return; }
     if (el.matches('img[data-mimg]')) { const u = C.imgs[el.dataset.mimg]; if (u) window.open(u, '_blank', 'noopener'); return; }
     if (el.closest('[data-fid]')) { e.preventDefault(); const f = C.files[el.closest('[data-fid]').dataset.fid]; if (!f) return flash('You cannot open that file.');
       S.drive = { gid: f.group_id || null, folder: f.folder_id || null }; S.fileSearch = ''; S.tab = 'files'; render();
@@ -1406,14 +1411,15 @@ function bindChat() {
   };
   // @mention picker
   const pop = document.getElementById('mention-pop'); let sel = 0, hits = [];
-  const query = () => { const m = /@([^@\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : null; };
+  const query = () => { const m = /([@#])([^@#\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[2] : null; };
+  const trig = () => { const m = /([@#])([^@#\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : '@'; };
   const showPop = () => {
-    const q = query(); hits = q === null ? [] : [...(isAdmin() ? [['everyone', 'everyone']] : []), ...Object.entries(C.L.name).filter(([id]) => id !== S.user.id)].filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
+    const q = query(), t = trig(); hits = q === null ? [] : t === '#' ? C.chans.map(c => [c.id, c.name]).filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 8) : [...(isAdmin() ? [['everyone', 'everyone']] : []), ...Object.entries(C.L.name).filter(([id]) => id !== S.user.id)].filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
     pop.hidden = !hits.length; sel = Math.min(sel, Math.max(hits.length - 1, 0));
-    pop.innerHTML = hits.map(([id, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-pick-name="${i}">@${esc(n)}</div>`).join('');
+    pop.innerHTML = hits.map(([id, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-pick-name="${i}">${t}${esc(n)}</div>`).join('');
   };
   const pick = (i) => { const q = query(); const pos = ta.selectionStart - q.length - 1;
-    ta.value = ta.value.slice(0, pos) + '@' + hits[i][1] + ' ' + ta.value.slice(ta.selectionStart); ta.focus();
+    ta.value = ta.value.slice(0, pos) + trig() + hits[i][1] + ' ' + ta.value.slice(ta.selectionStart); ta.focus();
     ta.selectionStart = ta.selectionEnd = pos + hits[i][1].length + 2; pop.hidden = true; };
   pop.onmousedown = (e) => { const d = e.target.closest('[data-pick-name]'); if (d) { e.preventDefault(); pick(+d.dataset.pickName); } };
   ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; showPop(); };
