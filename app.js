@@ -3,7 +3,7 @@
 const sb = supabase.createClient(LAB.url, LAB.anonKey);
 const $app = document.getElementById('app');
 const MAX = 20 * 1024 * 1024;
-const S = { user: null, me: null, leadOf: [], tab: 'mine' };
+const S = { user: null, me: null, leadOf: [], tab: 'tasks' };
 
 // ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +23,8 @@ document.getElementById('dlg-close').onclick = () => document.getElementById('dl
 
 // ---------- sign-in ----------
 function signedOut() {
-  document.getElementById('who').textContent = ''; document.getElementById('out-btn').innerHTML = '';
+  document.getElementById('who').textContent = ''; document.getElementById('out-btn').innerHTML = ''; document.getElementById('people-btn').innerHTML = '';
+  document.getElementById('bar').hidden = document.getElementById('people').hidden = document.getElementById('scrim').hidden = true; document.body.classList.remove('app');
   $app.innerHTML = `<div class="center"><h2>Sign in to see your lab tasks</h2>
     <button class="primary" id="chula">Sign in with your Chula account</button>
     <button id="gmail">Sign in with Google (personal Gmail)</button>
@@ -45,6 +46,7 @@ async function start(user) {
   if (S.me.status === 'pending') return info('Your request to join is waiting for Gap to approve it. You will see your tasks here once approved.');
   if (S.me.status === 'removed') return info('Your access to the lab portal has ended. If this is a mistake, ask Gap.');
   S.leadOf = must(await sb.from('group_members').select('group_id').eq('member_id', user.id).eq('is_lead', true)).map(r => r.group_id);
+  initPeople();
   render();
 }
 function info(text) { $app.innerHTML = `<div class="card center"><p>${esc(text)}</p></div>`; }
@@ -65,18 +67,50 @@ function joinForm() {
   });
 }
 
-// ---------- layout ----------
+// ---------- layout: Instagram-style bottom bar (Tasks · News · ＋ · Files · Chat) + People side panel ----------
+const canCreate = () => isAdmin() || isLead();
+const TABS = [['tasks', '☑️', 'Tasks'], ['news', '📰', 'News'], ['create'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
 function render() {
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
   if (S.obs) { S.obs.disconnect(); S.obs = null; }
-  const tabs = [['mine', 'My tasks'], ['news', 'News'], ['files', 'Files'], ['chat', 'Chat']];
-  if (isAdmin() || isLead()) tabs.push(['grid', 'Who submitted'], ['manage', 'Set tasks']);
-  if (isAdmin()) tabs.push(['people', 'People']);
-  $app.innerHTML = `<nav class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}">${l}</button>`).join('')}</nav>` + '<div id="view"><p class="dim">Loading…</p></div>';
-  $app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; render(); });
-  guard(({ mine: viewMine, news: viewNews, files: viewFiles, chat: viewChat, grid: viewGrid, manage: viewManage, people: viewPeople })[S.tab]);
+  if (!['tasks', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
+  document.body.classList.add('app');
+  const bar = document.getElementById('bar'); bar.hidden = false;
+  bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
+    ? (canCreate() ? '<button class="create" id="create" aria-label="Create" title="Create">＋</button>' : '')
+    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>`).join('');
+  bar.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.compose = null; render(); scrollTo(0, 0); });
+  if (canCreate()) document.getElementById('create').onclick = createChooser;
+  $app.innerHTML = '<div id="view"><p class="dim">Loading…</p></div>';
+  guard(({ tasks: viewTasks, news: viewNews, files: viewFiles, chat: viewChat })[S.tab]);
 }
 const $view = () => document.getElementById('view');
+
+// ＋ Create (TikTok-style centre button): choose what to make
+function createChooser() {
+  dialog(`<h2>Create</h2><div class="choose">
+    <button data-make="news"><span class="big">📣</span><span><b>Announcement</b><small>Post to the whole lab or one group</small></span></button>
+    <button data-make="task"><span class="big">📝</span><span><b>Task</b><small>Set work with parts and deadlines</small></span></button></div>`);
+  document.querySelectorAll('[data-make]').forEach(b => b.onclick = () => {
+    document.getElementById('dlg').close();
+    if (b.dataset.make === 'news') { S.tab = 'news'; S.compose = 'news'; render(); }
+    else { S.tab = 'tasks'; S.taskView = 'who'; S.compose = 'task'; render(); }
+  });
+}
+
+// ---------- Tasks: "My tasks | Who submitted" switch (admins and leads) ----------
+async function viewTasks() {
+  if (S.compose === 'task') { S.compose = null; const d = await loadTasks(); return taskForm(null, d, ...(await formLists())); }
+  if (!canCreate()) return viewMine();
+  S.taskView = S.taskView || (isAdmin() ? 'who' : 'mine');
+  $view().innerHTML = `<div class="seg" role="tablist">${[['mine', 'My tasks'], ['who', 'Who submitted']].map(([k, l]) =>
+    `<button data-tv="${k}" class="${S.taskView === k ? 'on' : ''}">${l}</button>`).join('')}</div><div id="tv"><p class="dim">Loading…</p></div>`;
+  $view().querySelectorAll('[data-tv]').forEach(b => b.onclick = () => { S.taskView = b.dataset.tv; render(); });
+  return S.taskView === 'mine' ? viewMine(document.getElementById('tv')) : viewWho(document.getElementById('tv'));
+}
+async function formLists() {
+  return Promise.all([sb.from('groups').select('*').order('name'), sb.from('members').select('id,name,status,role').eq('status', 'active').order('name')]).then(rs => rs.map(must));
+}
 
 // ---------- My tasks ----------
 async function loadTasks() {
@@ -94,13 +128,13 @@ function assignedToMe(t, d) {
   return t.assign_all || d.tm.some(r => r.task_id === t.id && r.member_id === S.user.id) || d.tg.some(r => r.task_id === t.id && myGroups.includes(r.group_id));
 }
 
-async function viewMine() {
+async function viewMine(box = $view()) {
   const d = await loadTasks();
   const mine = d.tasks.filter(t => t.status !== 'draft' && assignedToMe(t, d));
   const subs = must(await sb.from('submissions').select('*').order('submitted_at', { ascending: false }));
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
-  if (!mine.length) { $view().innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
-  $view().innerHTML = mine.map(t => {
+  if (!mine.length) { box.innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
+  box.innerHTML = mine.map(t => {
     const ps = d.parts.filter(p => p.task_id === t.id);
     return `<div class="card"><h2>${esc(t.title)}</h2>
       <p>${t.status === 'closed' ? '<span class="chip">closed</span>' : ''}${t.mode === 'group' ? '<span class="chip">group task: your group sees each other\'s work</span>' : ''}</p>
@@ -165,44 +199,39 @@ async function openSub(id) {
   dialog(`<h2>Submission</h2><p class="dim">${fmt(s.submitted_at)}</p>${link}${s.text ? `<pre class="text">${esc(s.text)}</pre>` : ''}`);
 }
 
-// ---------- Who submitted (admin + leads) ----------
-async function viewGrid() {
-  const rows = must(await sb.rpc('who_submitted'));
-  if (!rows.length) { $view().innerHTML = '<div class="card"><p>Nothing to show yet: the grid lists members (admins are left out) against open or closed tasks.</p></div>'; return; }
+// ---------- Who submitted (admin + leads): one card per task = grid + edit/status buttons ----------
+async function viewWho(box) {
+  const [d, rows, [groups, people]] = await Promise.all([loadTasks(), sb.rpc('who_submitted').then(must), formLists()]);
   const byTask = {};
-  rows.forEach(r => { (byTask[r.task_id] ||= { title: r.task_title, parts: new Map(), members: new Map(), cells: {} });
+  rows.forEach(r => { (byTask[r.task_id] ||= { parts: new Map(), members: new Map(), cells: {} });
     const t = byTask[r.task_id]; t.parts.set(r.part_id, r); t.members.set(r.member_id, r.member_name); t.cells[r.part_id + '|' + r.member_id] = r; });
-  const open = rows.filter(r => r.status === 'missing').length;
-  $view().innerHTML = `<p class="legend">✅ on time · 🟧 late · ❌ missing (deadline passed) · ⏳ not yet due · — not assigned. Click a ✅ or 🟧 to open it. ${open ? `<b class="s-missing">${open} missing</b>` : ''}</p>` +
-    Object.values(byTask).map(t => `<div class="card"><h2>${esc(t.title)}</h2><div class="grid-wrap"><table class="grid">
-      <tr><th>Member</th>${[...t.parts.values()].map(p => `<th>${esc(p.part_title)}<br><span class="dim">${fmt(p.deadline)}</span></th>`).join('')}</tr>
-      ${[...t.members.entries()].map(([mid, name]) => `<tr><td>${esc(name)}</td>${[...t.parts.keys()].map(pid => {
-        const c = t.cells[pid + '|' + mid];
+  const editable = (t) => isAdmin() || t.created_by === S.user.id;
+  const shown = d.tasks.filter(t => editable(t) || byTask[t.id]);
+  const missing = rows.filter(r => r.status === 'missing').length;
+  const grid = (t) => { const g = byTask[t.id];
+    if (!g) return `<p class="dim">${t.status === 'draft' ? 'Draft: members can\'t see it yet.' : 'No members to show yet (admins are left out of the grid).'}</p>`;
+    return `<div class="grid-wrap"><table class="grid">
+      <tr><th>Member</th>${[...g.parts.values()].map(p => `<th>${esc(p.part_title)}<br><span class="dim">${fmt(p.deadline)}</span></th>`).join('')}</tr>
+      ${[...g.members.entries()].map(([mid, name]) => `<tr><td>${esc(name)}</td>${[...g.parts.keys()].map(pid => {
+        const c = g.cells[pid + '|' + mid];
         return `<td class="cell s-${c.status}" ${c.submission_id ? `data-open="${c.submission_id}"` : ''} title="${LABEL[c.status]}">${ICON[c.status]}${c.submitted_at ? ` <span class="dim">${fmt(c.submitted_at)}${c.versions > 1 ? ' · v' + c.versions : ''}</span>` : ''}</td>`;
-      }).join('')}</tr>`).join('')}</table></div></div>`).join('');
-  $view().querySelectorAll('td[data-open]').forEach(td => td.onclick = () => guard(() => openSub(td.dataset.open)));
-}
-
-// ---------- Set tasks (admin + leads) ----------
-async function viewManage() {
-  const d = await loadTasks();
-  const groups = must(await sb.from('groups').select('*').order('name'));
-  const people = must(await sb.from('members').select('id,name,status,role').eq('status', 'active').order('name'));
-  const editable = d.tasks.filter(t => isAdmin() || t.created_by === S.user.id);
-  $view().innerHTML = `<p><button class="primary" id="new-task">New task</button></p>` + (editable.length ? editable.map(t => {
-    const ps = d.parts.filter(p => p.task_id === t.id);
-    const who = t.assign_all ? 'whole lab' : [...d.tg.filter(r => r.task_id === t.id).map(r => (groups.find(g => g.id === r.group_id) || {}).name),
-      ...d.tm.filter(r => r.task_id === t.id).map(r => (people.find(m => m.id === r.member_id) || {}).name)].filter(Boolean).join(', ') || 'nobody yet';
-    return `<div class="card"><h2>${esc(t.title)} <span class="chip">${t.status}</span>${t.mode === 'group' ? '<span class="chip">group</span>' : ''}</h2>
-      <p class="dim">For: ${esc(who)} · ${ps.map(p => esc(p.title) + ' due ' + fmt(p.deadline)).join(' · ') || 'no parts yet'}</p>
-      <div class="row" style="flex:0"><button class="small" data-edit="${t.id}">Edit</button>
-      ${t.status !== 'open' ? `<button class="small" data-status="open" data-id="${t.id}">Open it (members see it)</button>` : ''}
-      ${t.status === 'open' ? `<button class="small" data-status="closed" data-id="${t.id}">Close (no more submissions)</button>` : ''}
-      ${t.status !== 'draft' ? `<button class="small" data-status="draft" data-id="${t.id}">Back to draft (hide)</button>` : ''}</div></div>`;
-  }).join('') : '<div class="card"><p class="dim">No tasks yet.</p></div>');
-  document.getElementById('new-task').onclick = () => taskForm(null, d, groups, people);
-  $view().querySelectorAll('[data-edit]').forEach(b => b.onclick = () => taskForm(d.tasks.find(t => t.id === b.dataset.edit), d, groups, people));
-  $view().querySelectorAll('[data-status]').forEach(b => b.onclick = () => guard(async () => {
+      }).join('')}</tr>`).join('')}</table></div>`; };
+  box.innerHTML = `<p class="legend">✅ on time · 🟧 late · ❌ missing · ⏳ not yet due · — not assigned. Tap ✅ or 🟧 to open. ${missing ? `<b class="s-missing">${missing} missing</b>` : ''}</p>` +
+    (shown.length ? shown.map(t => {
+      const ps = d.parts.filter(p => p.task_id === t.id);
+      const who = t.assign_all ? 'whole lab' : [...d.tg.filter(r => r.task_id === t.id).map(r => (groups.find(g => g.id === r.group_id) || {}).name),
+        ...d.tm.filter(r => r.task_id === t.id).map(r => (people.find(m => m.id === r.member_id) || {}).name)].filter(Boolean).join(', ') || 'nobody yet';
+      return `<div class="card"><h2>${esc(t.title)} <span class="chip">${t.status}</span>${t.mode === 'group' ? '<span class="chip">group</span>' : ''}</h2>
+        <p class="dim">For: ${esc(who)} · ${ps.map(p => esc(p.title) + ' due ' + fmt(p.deadline)).join(' · ') || 'no parts yet'}</p>
+        ${grid(t)}
+        ${editable(t) ? `<div class="task-actions"><button class="small" data-edit="${t.id}">✏️ Edit</button>
+        ${t.status !== 'open' ? `<button class="small" data-status="open" data-id="${t.id}">Open it (members see it)</button>` : ''}
+        ${t.status === 'open' ? `<button class="small" data-status="closed" data-id="${t.id}">Close (no more submissions)</button>` : ''}
+        ${t.status !== 'draft' ? `<button class="small" data-status="draft" data-id="${t.id}">Back to draft (hide)</button>` : ''}</div>` : ''}</div>`;
+    }).join('') : '<div class="card"><p class="dim">No tasks yet. Tap ＋ to set one.</p></div>');
+  box.querySelectorAll('td[data-open]').forEach(td => td.onclick = () => guard(() => openSub(td.dataset.open)));
+  box.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => taskForm(d.tasks.find(t => t.id === b.dataset.edit), d, groups, people));
+  box.querySelectorAll('[data-status]').forEach(b => b.onclick = () => guard(async () => {
     must(await sb.from('tasks').update({ status: b.dataset.status }).eq('id', b.dataset.id)); render();
   }));
 }
@@ -264,42 +293,84 @@ function taskForm(t, d, groups, people) {
   });
 }
 
-// ---------- People (admin) ----------
-async function viewPeople() {
-  const [roster, groups, gm] = await Promise.all([sb.rpc('admin_roster'), sb.from('groups').select('*').order('name'), sb.from('group_members').select('*')]).then(rs => rs.map(must));
-  const gname = Object.fromEntries(groups.map(g => [g.id, g.name]));
-  const groupSel = (cls, mid) => `<select class="${cls}" data-m="${mid}" style="width:auto"><option value="">add to group…</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>`;
-  const pending = roster.filter(r => r.status === 'pending'), active = roster.filter(r => r.status === 'active'), gone = roster.filter(r => r.status === 'removed');
-  $view().innerHTML = `
-    <div class="card"><h2>Join requests ${pending.length ? `(${pending.length})` : ''}</h2>${pending.length ? pending.map(r => `<div class="part">
-      <b>${esc(r.name)}</b> <span class="dim">${esc(r.email)}${r.personal_email ? ' · ' + esc(r.personal_email) : ''} · asked ${fmt(r.created_at)}</span>
-      <div class="row" style="margin-top:6px">${groupSel('approve-g', r.id)}<button class="small primary" data-approve="${r.id}" style="flex:0">Approve</button><button class="small" data-reject="${r.id}" style="flex:0">Reject</button></div></div>`).join('') : '<p class="dim">None waiting.</p>'}</div>
-    <div class="card"><h2>Members</h2>${active.map(r => {
-      const mine = gm.filter(x => x.member_id === r.id);
-      return `<div class="part"><b>${esc(r.name)}</b>${r.role === 'admin' ? ' <span class="chip">admin</span>' : ''} <span class="dim">${esc(r.email)}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</span>
-      <div class="row" style="margin-top:6px">${mine.map(x => `<span class="chip" style="flex:0">${esc(gname[x.group_id])}${x.is_lead ? ' (lead)' : ''}
-        <a href="#" data-lead="${x.group_id}|${r.id}|${!x.is_lead}">${x.is_lead ? 'unmake lead' : 'make lead'}</a> · <a href="#" data-ungroup="${x.group_id}|${r.id}">remove</a></span>`).join('')}
-        ${groupSel('add-g', r.id)}${r.role !== 'admin' ? `<button class="small" data-remove="${r.id}" style="flex:0">End access</button>` : ''}</div></div>`; }).join('')}</div>
-    <div class="card"><h2>Groups</h2><p class="dim">${groups.map(g => esc(g.name)).join(' · ') || 'No groups yet.'}</p>
-      <div class="row"><input id="g-name" placeholder="New group name, e.g. RA"><button class="small" id="g-add" style="flex:0">Add group</button></div></div>
-    ${gone.length ? `<div class="card"><h2>Access ended</h2>${gone.map(r => `<p>${esc(r.name)} <span class="dim">${esc(r.email)}</span> <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}</div>` : ''}`;
-  const q = (sel, fn) => $view().querySelectorAll(sel).forEach(el => (el.tagName === 'SELECT' ? (el.onchange = () => el.value && guard(() => fn(el))) : (el.onclick = (e) => { e.preventDefault(); guard(() => fn(el)); })));
-  const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); render(); };
-  q('[data-approve]', async (b) => {
-    const g = $view().querySelector(`.approve-g[data-m="${b.dataset.approve}"]`).value;
+/// ---------- People: persistent right-side panel (VS Code-style collapse on desktop, drawer on phones) ----------
+const phone = () => matchMedia('(max-width:720px)').matches;
+function panelPref() { try { return localStorage.getItem('peoplePanel') !== 'closed'; } catch { return true; } }
+function setPanelPref(open) { try { localStorage.setItem('peoplePanel', open ? 'open' : 'closed'); } catch {} }
+function setPeople(open) {
+  S.peopleOpen = open; if (!phone()) setPanelPref(open);
+  document.getElementById('people').hidden = !open;
+  document.getElementById('scrim').hidden = !(open && phone());
+  const b = document.getElementById('pp'); if (b) { b.classList.toggle('on', open); b.setAttribute('aria-expanded', open); }
+}
+function initPeople() {
+  document.getElementById('people-btn').innerHTML = '<button class="small" id="pp" title="People" aria-label="People">👥</button>';
+  document.getElementById('pp').onclick = () => setPeople(!S.peopleOpen);
+  document.getElementById('scrim').onclick = () => setPeople(false);
+  setPeople(phone() ? false : panelPref());
+  guard(renderPeople);
+}
+async function renderPeople() {
+  const box = document.getElementById('people');
+  const [groups, gm, names] = await Promise.all([sb.from('groups').select('*').order('name'), sb.from('group_members').select('*'), sb.rpc('member_names')]).then(rs => rs.map(must));
+  const roster = isAdmin() ? must(await sb.rpc('admin_roster')) : [];
+  const P = S.people = { groups, gm, roster };
+  const active = isAdmin() ? roster.filter(r => r.status === 'active') : names.map(n => ({ ...n, role: n.id === S.user.id ? S.me.role : 'member' }));
+  const pending = roster.filter(r => r.status === 'pending'), gone = roster.filter(r => r.status === 'removed');
+  const placed = new Set(), sections = [];
+  const admins = active.filter(p => p.role === 'admin'); admins.forEach(p => placed.add(p.id));
+  if (admins.length) sections.push(['Admin', admins]);
+  groups.forEach(g => { const list = active.filter(p => !placed.has(p.id) && gm.some(x => x.group_id === g.id && x.member_id === p.id));
+    list.forEach(p => placed.add(p.id)); if (list.length) sections.push([g.name, list]); });
+  const rest = active.filter(p => !placed.has(p.id)); if (rest.length) sections.push([isAdmin() ? 'No group' : 'Members', rest]);
+  const leadTag = (p) => gm.some(x => x.member_id === p.id && x.is_lead) ? '<span class="tag">lead</span>' : '';
+  const groupSel = (mid) => `<select class="approve-g" data-m="${mid}"><option value="">group…</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>`;
+  box.innerHTML = `<div class="people-head"><span>People — ${active.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
+    ${pending.length ? `<div class="role-head">Join requests — ${pending.length}</div>${pending.map(r => `<div class="req"><b>${esc(r.name)}</b><br><span class="dim">${esc(r.email)}</span>
+      <div class="row">${groupSel(r.id)}<button class="small primary" data-approve="${r.id}">Approve</button><button class="small" data-reject="${r.id}">✕</button></div></div>`).join('')}` : ''}
+    ${sections.map(([label, list]) => `<div class="role-head">${esc(label)} — ${list.length}</div>${list.map(p =>
+      `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${esc(initials(p.name))}</span>${esc(p.name)}${leadTag(p)}</button>`).join('')}`).join('')}
+    ${isAdmin() ? `<div class="role-head">Groups</div><div class="row"><input id="g-name" placeholder="New group"><button class="small" id="g-add" style="flex:0">Add</button></div>
+      ${gone.length ? `<details style="margin-top:10px"><summary class="dim">Access ended — ${gone.length}</summary>${gone.map(r => `<p>${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}</details>` : ''}` : ''}`;
+  document.getElementById('pp-x').onclick = () => setPeople(false);
+  const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await renderPeople(); };
+  box.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => guard(async () => {
+    const g = box.querySelector(`.approve-g[data-m="${b.dataset.approve}"]`).value;
     if (g) must(await sb.from('group_members').insert({ group_id: g, member_id: b.dataset.approve }));
     await setStatus(b.dataset.approve, 'active');
-  });
-  q('[data-reject]', (b) => confirm('Reject this request?') && setStatus(b.dataset.reject, 'removed'));
-  q('[data-remove]', (b) => confirm('End this member\'s access? Their work stays.') && setStatus(b.dataset.remove, 'removed'));
-  q('[data-restore]', (b) => setStatus(b.dataset.restore, 'active'));
-  q('.add-g', async (s) => { must(await sb.from('group_members').insert({ group_id: s.value, member_id: s.dataset.m })); render(); });
-  q('[data-lead]', async (a) => { const [g, m, v] = a.dataset.lead.split('|'); must(await sb.from('group_members').update({ is_lead: v === 'true' }).eq('group_id', g).eq('member_id', m)); render(); });
-  q('[data-ungroup]', async (a) => { const [g, m] = a.dataset.ungroup.split('|'); must(await sb.from('group_members').delete().eq('group_id', g).eq('member_id', m)); render(); });
-  document.getElementById('g-add').onclick = () => guard(async () => {
+  }));
+  box.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => guard(async () => { if (confirm('Reject this request?')) await setStatus(b.dataset.reject, 'removed'); }));
+  box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
+  box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => personCard(b.dataset.person, active));
+  if (isAdmin()) document.getElementById('g-add').onclick = () => guard(async () => {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
-    must(await sb.from('groups').insert({ name })); render();
+    must(await sb.from('groups').insert({ name })); await renderPeople();
   });
+}
+// Click a person: profile card; admins manage groups, lead and access here.
+function personCard(id, active) {
+  const P = S.people, p = active.find(x => x.id === id) || {}, r = P.roster.find(x => x.id === id);
+  const mine = P.gm.filter(x => x.member_id === id), gname = Object.fromEntries(P.groups.map(g => [g.id, g.name]));
+  dialog(`<div class="row" style="gap:12px;align-items:center"><span class="avatar" style="position:static;flex:0 0 auto;width:48px;height:48px;background:hsl(${hue(id)} 45% 45%)">${esc(initials(p.name))}</span>
+      <div style="flex:1"><h2 style="margin:0">${esc(p.name)}</h2>${r ? `<span class="dim">${esc(r.email)}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</span>` : ''}</div></div>
+    <p>${p.role === 'admin' ? '<span class="chip">admin</span>' : ''}${mine.map(x => `<span class="chip">${esc(gname[x.group_id])}${x.is_lead ? ' · lead' : ''}</span>`).join('') || (p.role === 'admin' ? '' : '<span class="dim">No group</span>')}</p>
+    ${isAdmin() ? `<div id="pc-admin">${mine.map(x => `<p class="row"><span>${esc(gname[x.group_id])}</span>
+        <button class="small" style="flex:0" data-lead="${x.group_id}|${!x.is_lead}">${x.is_lead ? 'Unmake lead' : 'Make lead'}</button>
+        <button class="small" style="flex:0" data-ungroup="${x.group_id}">Remove</button></p>`).join('')}
+      <p class="row"><select id="pc-add"><option value="">Add to group…</option>${P.groups.filter(g => !mine.some(x => x.group_id === g.id)).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select></p>
+      ${p.role !== 'admin' ? '<p><button class="small" id="pc-end">End access</button></p>' : ''}</div>` : ''}`);
+  if (!isAdmin()) return;
+  const done = async () => { document.getElementById('dlg').close(); await renderPeople(); };
+  const root = document.getElementById('pc-admin');
+  root.querySelectorAll('[data-lead]').forEach(b => b.onclick = () => guard(async () => { const [g, v] = b.dataset.lead.split('|');
+    must(await sb.from('group_members').update({ is_lead: v === 'true' }).eq('group_id', g).eq('member_id', id)); await done(); }));
+  root.querySelectorAll('[data-ungroup]').forEach(b => b.onclick = () => guard(async () => {
+    must(await sb.from('group_members').delete().eq('group_id', b.dataset.ungroup).eq('member_id', id)); await done(); }));
+  document.getElementById('pc-add').onchange = (e) => e.target.value && guard(async () => {
+    must(await sb.from('group_members').insert({ group_id: e.target.value, member_id: id })); await done(); });
+  const end = document.getElementById('pc-end');
+  if (end) end.onclick = () => guard(async () => { if (!confirm('End this member\'s access? Their work stays.')) return;
+    must(await sb.from('members').update({ status: 'removed' }).eq('id', id)); await done(); });
 }
 
 // ---------- shared bits for M3 ----------
@@ -373,6 +444,7 @@ async function viewNews() {
     must(await sb.from('announcements').delete().eq('id', b.dataset.delNews)); render();
   }));
   if (!isAdmin()) watchSeen();
+  if (S.compose === 'news' && canPost) { S.compose = null; const t = document.getElementById('n-title'); t.scrollIntoView({ block: 'center' }); t.focus(); }
 }
 // A post counts as seen once at least 60% of it has been on screen for 1.5 s. Sent in small batches.
 function watchSeen() {
