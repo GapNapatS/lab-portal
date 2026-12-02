@@ -59,6 +59,7 @@ async function start(user) {
   accountMenu();
   initPeople();
   render();
+  startPresence();
 }
 // ---------- account menu (drop-down card under the avatar; Sign out is always last) ----------
 function themePref() { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } }
@@ -558,6 +559,27 @@ function cardForm(t, d, p, stageId, col) {
   });
 }
 
+// ---------- Who is online (Teams-style dots; Gap, 2 Dec 2026). Supabase Realtime presence: nothing is stored. ----------
+// online = the site is open and in front; away = open but hidden (other tab, phone screen off); no dot colour = offline.
+function startPresence() {
+  if (S.pres) return;
+  const ch = sb.channel('lab-online', { config: { presence: { key: S.user.id } } });
+  const mine = () => ({ state: document.hidden ? 'away' : 'online' });
+  ch.on('presence', { event: 'sync' }, () => {
+    S.online = {};
+    for (const [id, metas] of Object.entries(ch.presenceState())) S.online[id] = metas.some(m => m.state === 'online') ? 'online' : 'away';
+    paintPresence();
+  }).subscribe(async (st) => { if (st === 'SUBSCRIBED') await ch.track(mine()); });
+  document.addEventListener('visibilitychange', () => { ch.track(mine()); });
+  S.pres = ch;
+}
+function paintPresence() {
+  const on = S.online || {};
+  document.querySelectorAll('[data-pres]').forEach(el => { const st = on[el.dataset.pres] || 'offline';
+    el.className = 'pres ' + st; el.title = { online: 'Online', away: 'Away', offline: 'Offline' }[st]; });
+  const n = document.getElementById('pp-online'); if (n) n.textContent = Object.values(on).filter(x => x === 'online').length + ' online';
+}
+
 //// ---------- People: Discord-style member list with roles; persistent right panel (VS Code-style collapse), drawer on phones ----------
 const phone = () => matchMedia('(max-width:720px)').matches;
 const ADMIN_COLOR = '#f0b232';
@@ -595,10 +617,10 @@ async function renderPeople() {
   people.forEach(p => { const t = topRole(p, groups); sections.get(t ? (t.id || 'admin') : 'none').list.push(p); });
   const isLeadAny = (p) => p.groups.some(x => x.is_lead);
   const row = (p) => { const t = topRole(p, groups);
-    return `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${avInner(p.id, p.name)}</span>
+    return `<button class="person" data-person="${p.id}"><span class="av-wrap"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${avInner(p.id, p.name)}</span><i class="pres" data-pres="${p.id}"></i></span>
       <span class="pname" style="${t ? `color:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
   const linkOpts = invited.length ? `<option value="">New person</option>${invited.map(r => `<option value="${r.id}">This is ${esc(r.name)}</option>`).join('')}` : '';
-  box.innerHTML = `<div class="people-head"><span>People — ${people.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
+  box.innerHTML = `<div class="people-head"><span>People — ${people.length} · <span id="pp-online"></span></span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
     ${pending.length ? `<div class="role-head">Join requests — ${pending.length}</div>${pending.map(r => `<div class="req"><b>${esc(r.name)}</b><br><span class="dim">${esc(r.email)}</span>
       ${linkOpts ? `<select class="link-to" data-m="${r.id}">${linkOpts}</select>` : ''}
       <div class="row"><select class="approve-g" data-m="${r.id}"><option value="">No group</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>
@@ -619,6 +641,7 @@ async function renderPeople() {
   box.querySelectorAll('[data-reject]').forEach(b => b.onclick = () => guard(async () => { if (confirm('Reject this request?')) await setStatus(b.dataset.reject, 'removed'); }));
   box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
   box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => profileCard(b.dataset.person));
+  paintPresence();
   box.querySelectorAll('[data-invited]').forEach(b => b.onclick = () => guard(() => invitedCard(b.dataset.invited)));
 }
 // Discord-style profile pop-out: banner in the top role colour, roles as chips; the admin adds (＋) and removes (✕) roles here.
