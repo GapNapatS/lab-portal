@@ -31,79 +31,75 @@ const P = { p1: '00000000-0000-4000-d000-000000000001', p2: '00000000-0000-4000-
   p3: '00000000-0000-4000-d000-000000000003', p4: '00000000-0000-4000-d000-000000000004',
   p5: '00000000-0000-4000-d000-000000000005' };
 
+// Speed (Gap, 2 Dec 2026: "can we run a test that doesn't last 15 minutes"): one connection per test file, and each
+// test's set-up (pending migrations + hiding live rows + the fixture) goes to the server in ONE round trip.
+let shared = null, pending = null;
+async function client() {
+  if (shared) return shared;
+  shared = new Client(conn); await shared.connect();
+  // ISS-039: a hung test transaction ends itself after 30 s idle and never waits more than 10 s for a lock.
+  await shared.query("set idle_in_transaction_session_timeout = '30s'; set lock_timeout = '10s'");
+  // migrations the live database has not had yet (tests-first: new rules are tried before pushing); same for every test in the run
+  const done = new Set((await shared.query('select version from supabase_migrations.schema_migrations')).rows.map(r => r.version));
+  pending = fs.readdirSync(MIG).filter(f => f.endsWith('.sql')).sort().filter(f => !done.has(f.split('_')[0]))
+    .map(f => fs.readFileSync(path.join(MIG, f), 'utf8')).join(';\n');
+  return shared;
+}
+require('node:test').after(async () => { if (shared) await shared.end(); });
+
 async function withTx(fn) {
-  const c = new Client(conn); await c.connect();
+  const c = await client();
   try {
-    // ISS (2 Dec 2026): a hung test kept its migration locks for 9 minutes and the live site stopped loading.
-    // A test transaction now ends itself after 30 s idle, and never waits more than 10 s for a lock.
-    await c.query("set idle_in_transaction_session_timeout = '30s'"); await c.query("set lock_timeout = '10s'");
-    await c.query('begin');
-    // apply any migration file the live database has not had yet (tests-first: new rules are tried before pushing)
-    const done = new Set((await c.query('select version from supabase_migrations.schema_migrations')).rows.map(r => r.version));
-    for (const f of fs.readdirSync(MIG).filter(f => f.endsWith('.sql')).sort())
-      if (!done.has(f.split('_')[0])) await c.query(fs.readFileSync(path.join(MIG, f), 'utf8'));
     // live content (e.g. Gap's own test post and channel) must not change test counts: hide it inside this
     // transaction only; the rollback below puts every live row back untouched
-    await c.query('delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks'); await c.query('delete from public.projects');
-    await fixture(c);
+    await c.query('begin;\n' + pending + ';\n' +
+      'delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks; delete from public.projects;\n' + FIXTURE);
     await fn(helpers(c));
-  } finally { try { await c.query('rollback'); } finally { await c.end(); } }
+  } finally { await c.query('rollback'); }
 }
 
 let sp = 0;
+const claims = (uid) => uid ? `set local role authenticated; select set_config('request.jwt.claims', '{"sub":"${uid}","role":"authenticated"}', true);`
+  : `set local role anon; select set_config('request.jwt.claims', '{"role":"anon"}', true);`;
 function helpers(c) {
   // Run sql as a signed-in user (uid) or as anon (uid = null); errors are rolled back to a savepoint and rethrown.
+  // 3 round trips: savepoint + role, the statement, reset + release. uids are the fixed test ids below (never user input).
   async function as(uid, sql, params = []) {
+    if (uid && !/^[0-9a-f-]{36}$/.test(uid)) throw new Error('bad test uid');
     const name = 'sp' + (++sp);
-    await c.query('savepoint ' + name);
+    await c.query(`savepoint ${name}; ${claims(uid)}`);
     try {
-      if (uid) {
-        await c.query('set local role authenticated');
-        await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: uid, role: 'authenticated' })]);
-      } else {
-        await c.query('set local role anon');
-        await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: 'anon' })]);
-      }
       const r = await c.query(sql, params);
-      await c.query('reset role'); await c.query("select set_config('request.jwt.claims', '', true)");
-      await c.query('release savepoint ' + name);
+      await c.query(`reset role; select set_config('request.jwt.claims', '', true); release savepoint ${name}`);
       return r.rows;
-    } catch (e) { await c.query('rollback to savepoint ' + name); await c.query('reset role'); throw e; }
+    } catch (e) { await c.query(`rollback to savepoint ${name}; reset role`); throw e; }
   }
   const root = async (sql, params = []) => (await c.query(sql, params)).rows;
   const refused = async (p) => { await assert.rejects(p); };
   return { as, root, refused };
 }
 
-async function fixture(c) {
-  const q = (s, p) => c.query(s, p);
-  for (const [k, id] of Object.entries(U))
-    await q("insert into auth.users (id, email, aud, role) values ($1, $2, 'authenticated', 'authenticated')", [id, k + '@test.example']);
-  const mem = [[U.admin, 'Admin Person', 'admin', 'active'], [U.lead, 'Lena Lead', 'member', 'active'],
+// The fixture as one SQL text (fictional names; fixed ids so failures are readable).
+const L = (v) => `'${v}'`;
+const FIXTURE = [
+  `insert into auth.users (id, email, aud, role) values ${Object.entries(U).map(([k, id]) => `(${L(id)}, '${k}@test.example', 'authenticated', 'authenticated')`).join(', ')};`,
+  `insert into public.members (id, email, name, role, status, personal_email) values ${[[U.admin, 'Admin Person', 'admin', 'active'], [U.lead, 'Lena Lead', 'member', 'active'],
     [U.m1, 'Mo One', 'member', 'active'], [U.m2, 'Mia Two', 'member', 'active'], [U.m3, 'Max Three', 'member', 'active'],
-    [U.pend, 'Pat Pending', 'member', 'pending'], [U.gone, 'Gus Gone', 'member', 'removed']];
-  for (const [id, name, role, status] of mem)
-    await q('insert into public.members (id, email, name, role, status, personal_email) values ($1, $2, $3, $4, $5, $6)',
-      [id, Object.keys(U).find(k => U[k] === id) + '@test.example', name, role, status, 'private-' + name.split(' ')[0].toLowerCase() + '@mail.example']);
-  await q("insert into public.groups (id, name) values ($1, 'Group One'), ($2, 'Group Two')", [G.g1, G.g2]);
-  await q(`insert into public.group_members (group_id, member_id, is_lead) values
-    ($1, $3, true), ($1, $4, false), ($1, $5, false), ($1, $8, false), ($2, $6, false), ($1, $7, false)`,
-    [G.g1, G.g2, U.lead, U.m1, U.m2, U.m3, U.gone, U.pend]);
-  // T1 individual, Group One, open: P1 deadline passed, P2 future. T2 group-shared, Group One, open.
-  // T3 draft for everyone. T4 for Max only, closed.
-  await q(`insert into public.tasks (id, title, status, mode, assign_all, created_by) values
-    ($1, 'Individual task', 'open', 'individual', false, $5), ($2, 'Group task', 'open', 'group', false, $5),
-    ($3, 'Draft task', 'draft', 'individual', true, $5), ($4, 'Closed task', 'closed', 'individual', false, $5)`,
-    [T.t1, T.t2, T.t3, T.t4, U.admin]);
-  await q('insert into public.task_groups (task_id, group_id) values ($1, $3), ($2, $3)', [T.t1, T.t2, G.g1]);
-  await q('insert into public.task_members (task_id, member_id) values ($1, $2)', [T.t4, U.m3]);
-  await q(`insert into public.task_parts (id, task_id, title, deadline, position) values
-    ($1, $6, 'Part 1', now() - interval '1 day', 1), ($2, $6, 'Part 2', now() + interval '5 days', 2),
-    ($3, $7, 'Poster', now() + interval '5 days', 1), ($4, $8, 'Draft part', now() + interval '5 days', 1),
-    ($5, $9, 'Closed part', now() + interval '5 days', 1)`,
-    [P.p1, P.p2, P.p3, P.p4, P.p5, T.t1, T.t2, T.t3, T.t4]);
-}
-
+    [U.pend, 'Pat Pending', 'member', 'pending'], [U.gone, 'Gus Gone', 'member', 'removed']].map(([id, name, role, status]) =>
+    `(${L(id)}, '${Object.keys(U).find(k => U[k] === id)}@test.example', '${name}', '${role}', '${status}', 'private-${name.split(' ')[0].toLowerCase()}@mail.example')`).join(', ')};`,
+  `insert into public.groups (id, name) values (${L(G.g1)}, 'Group One'), (${L(G.g2)}, 'Group Two');`,
+  `insert into public.group_members (group_id, member_id, is_lead) values (${L(G.g1)}, ${L(U.lead)}, true), (${L(G.g1)}, ${L(U.m1)}, false), (${L(G.g1)}, ${L(U.m2)}, false),
+    (${L(G.g1)}, ${L(U.pend)}, false), (${L(G.g2)}, ${L(U.m3)}, false), (${L(G.g1)}, ${L(U.gone)}, false);`,
+  // T1 individual, Group One, open: P1 deadline passed, P2 future. T2 group-shared, Group One, open. T3 draft for everyone. T4 for Max only, closed.
+  `insert into public.tasks (id, title, status, mode, assign_all, created_by) values (${L(T.t1)}, 'Individual task', 'open', 'individual', false, ${L(U.admin)}),
+    (${L(T.t2)}, 'Group task', 'open', 'group', false, ${L(U.admin)}), (${L(T.t3)}, 'Draft task', 'draft', 'individual', true, ${L(U.admin)}),
+    (${L(T.t4)}, 'Closed task', 'closed', 'individual', false, ${L(U.admin)});`,
+  `insert into public.task_groups (task_id, group_id) values (${L(T.t1)}, ${L(G.g1)}), (${L(T.t2)}, ${L(G.g1)});`,
+  `insert into public.task_members (task_id, member_id) values (${L(T.t4)}, ${L(U.m3)});`,
+  `insert into public.task_parts (id, task_id, title, deadline, position) values (${L(P.p1)}, ${L(T.t1)}, 'Part 1', now() - interval '1 day', 1),
+    (${L(P.p2)}, ${L(T.t1)}, 'Part 2', now() + interval '5 days', 2), (${L(P.p3)}, ${L(T.t2)}, 'Poster', now() + interval '5 days', 1),
+    (${L(P.p4)}, ${L(T.t3)}, 'Draft part', now() + interval '5 days', 1), (${L(P.p5)}, ${L(T.t4)}, 'Closed part', now() + interval '5 days', 1);`,
+].join('\n');
 
 const ids = (rows, k = 'id') => rows.map(r => r[k]).sort();
 module.exports = { withTx, U, G, T, P, ids, assert };
