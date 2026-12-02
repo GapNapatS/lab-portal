@@ -12,18 +12,13 @@ button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid #c8ccd3
 const sb = supabase.createClient(LAB.url, LAB.anonKey);
 const out = document.getElementById('out');
 function signedOut(){
-  let last=''; try{ last=localStorage.getItem('chulaEmail')||''; }catch(e){}
-  out.innerHTML = '<h2 style="font-size:1.05rem">Chula account</h2>'+
-    '<form id="cf"><label for="ce">Your Chula email</label><br>'+
-    '<input id="ce" type="email" autocomplete="email" placeholder="6x3xxxxxxx@student.chula.ac.th" value="'+last.replace(/"/g,'')+'" style="font:inherit;padding:9px;width:100%;max-width:360px;border:1px solid #c8ccd3;border-radius:8px;margin:6px 0">'+
-    '<br><button type="submit">Sign in with your Chula account</button> <span id="cm" class="dl"></span></form>'+
-    '<h2 style="font-size:1.05rem;margin-top:28px">Personal Gmail</h2><button id="go">Sign in with Google</button>';
-  document.getElementById('cf').onsubmit = (ev) => { ev.preventDefault();
-    const em = document.getElementById('ce').value.trim().toLowerCase();
-    if (!/^[^@\s]+@([a-z0-9-]+\.)*chula\.ac\.th$/.test(em)) { document.getElementById('cm').textContent = 'Please use an address ending in chula.ac.th.'; return; }
-    try{ localStorage.setItem('chulaEmail', em); }catch(e){}
-    sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { login_hint: em } } }); };
-  document.getElementById('go').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname, queryParams: { prompt: 'select_account' } } }); }
+  out.innerHTML = '<p>Sign in to see your lab tasks.</p>'+
+    '<p><button id="chula">Sign in with your Chula account</button></p>'+
+    '<p><button id="gmail">Sign in with Google (personal Gmail)</button></p>';
+  const back = location.origin + location.pathname;
+  // hd=chula.ac.th sends Google straight to Chula's own login page (tested 2026-12-02: one email entry, on Chula's page)
+  document.getElementById('chula').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { hd: 'chula.ac.th' } } });
+  document.getElementById('gmail').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { prompt: 'select_account' } } }); }
 function signedIn(u){ out.innerHTML = '<p class="ok">✅ Signed in as <b>'+u.email+'</b></p><p class="dl">Sign-in test page. The real portal comes next.</p><button id="bye">Sign out</button>';
   document.getElementById('bye').onclick = async () => { await sb.auth.signOut(); signedOut(); }; }
 sb.auth.getSession().then(({ data }) => data.session ? signedIn(data.session.user) : signedOut());
