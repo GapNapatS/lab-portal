@@ -59,7 +59,8 @@ test('F3 library storage: lead uploads to own group folder only; reading follows
   await refused(obj(as, U.lead, 'library', `${G.g2}/c.pdf`));
   await refused(obj(as, U.lead, 'library', 'lab/c.pdf'));
   await refused(obj(as, U.m1, 'library', `${G.g1}/c.pdf`));
-  const see = async (u) => (await as(u, "select name from storage.objects where bucket_id = 'library'")).map(r => r.name).sort();
+  const mine = new Set(['lab/a.pdf', `${G.g1}/b.pdf`]);   // live uploads (Gap's) must not change the count
+  const see = async (u) => (await as(u, "select name from storage.objects where bucket_id = 'library'")).map(r => r.name).filter(n => mine.has(n)).sort();
   assert.deepEqual(await see(U.m1), [`${G.g1}/b.pdf`, 'lab/a.pdf'].sort());
   assert.deepEqual(await see(U.m3), ['lab/a.pdf']);
   assert.deepEqual(await see(U.pend), []);

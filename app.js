@@ -371,7 +371,7 @@ function topRole(p, groups) {
 }
 async function renderPeople() {
   const box = document.getElementById('people');
-  const [groups, list] = await Promise.all([sb.from('groups').select('*').order('name'), sb.rpc('member_list')]).then(rs => rs.map(must));
+  const [groups, list] = await Promise.all([sb.from('groups').select('*').order('position').order('name'), sb.rpc('member_list')]).then(rs => rs.map(must));
   const roster = isAdmin() ? must(await sb.rpc('admin_roster')) : [];
   let people = list.map(p => ({ ...p, groups: p.groups || [] }));
   if (preview()) people = people.map(p => ({ ...p, is_admin: p.id === S.user.id ? false : p.is_admin }));
@@ -392,7 +392,8 @@ async function renderPeople() {
     ${[...sections.values()].filter(s => s.list.length).map(s => `<div class="role-head">${s.color ? `<span class="dot" style="background:${s.color}"></span>` : ''}${esc(s.label)} — ${s.list.length}</div>${s.list.map(row).join('')}`).join('')}
     ${invited.length ? `<div class="role-head">Invited, not joined yet — ${invited.length}</div>${invited.map(r => `<button class="person invited" data-invited="${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="pname">${esc(r.name)}</span></button>`).join('')}` : ''}
     ${isAdmin() ? `<details class="roles-admin"><summary class="role-head">⚙ Roles and invites</summary>
-      ${groups.map(g => `<div class="role-edit"><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
+      <p class="dim small-note" style="margin:4px 0">Drag ⠿ (or ↑ ↓) to set the order: a person is listed under their highest role.</p>
+      ${groups.map((g, i) => `<div class="role-edit" draggable="true" data-gpos="${g.id}"><span class="grip" title="Drag to reorder">⠿</span><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gmove="${g.id}|-1" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="small" data-gmove="${g.id}|1" ${i < groups.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
       <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
       ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</details>` : ''}`;
@@ -414,6 +415,19 @@ async function renderPeople() {
   box.querySelectorAll('[data-gcolor]').forEach(i => i.onchange = () => guard(async () => { must(await sb.from('groups').update({ color: i.value }).eq('id', i.dataset.gcolor)); await again(); }));
   box.querySelectorAll('[data-gname]').forEach(i => i.onchange = () => guard(async () => { const name = i.value.trim(); if (!name) return;
     must(await sb.from('groups').update({ name }).eq('id', i.dataset.gname)); await again(); }));
+  const saveOrder = async (ids) => { for (const [i, gid] of ids.entries()) must(await sb.from('groups').update({ position: i + 1 }).eq('id', gid)); await again(); };
+  const order = groups.map(g => g.id);
+  box.querySelectorAll('[data-gmove]').forEach(b => b.onclick = () => guard(async () => {
+    const [gid, d] = b.dataset.gmove.split('|'), i = order.indexOf(gid), j = i + +d; [order[i], order[j]] = [order[j], order[i]]; await saveOrder(order); }));
+  let dragId = null;
+  box.querySelectorAll('[data-gpos]').forEach(row => {
+    row.ondragstart = (e) => { dragId = row.dataset.gpos; e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); };
+    row.ondragend = () => row.classList.remove('dragging');
+    row.ondragover = (e) => { e.preventDefault(); row.classList.add('drop'); };
+    row.ondragleave = () => row.classList.remove('drop');
+    row.ondrop = (e) => { e.preventDefault(); row.classList.remove('drop'); const to = row.dataset.gpos; if (!dragId || dragId === to) return;
+      order.splice(order.indexOf(dragId), 1); order.splice(order.indexOf(to), 0, dragId); guard(() => saveOrder(order)); };
+  });
   box.querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => guard(async () => {
     const g = groups.find(x => x.id === b.dataset.gdel);
     if (!confirm(`Delete the role "${g.name}"? Its members keep their accounts, but its group-only announcements, files and channels are deleted too, and tasks lose it as an audience.`)) return;

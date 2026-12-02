@@ -127,3 +127,10 @@ test('I3 linking: the admin joins an invited name to a real join request; groups
   assert.equal((await root('select 1 from public.task_members where member_id = $1 and task_id = $2', [U.pend, T.t4])).length, 1);
   assert.equal((await root('select 1 from public.submissions where member_id = $1', [U.pend])).length, 1);
 }));
+test('R4 role order: groups have a position the admin sets (Discord drag-to-reorder); others cannot; new groups go last', () => withTx(async ({ as }) => {
+  const [a] = await as(U.admin, "insert into public.groups (name) values ('Zed') returning position");
+  const [{ max }] = await as(U.admin, 'select max(position) from public.groups');
+  assert.equal(a.position, max);
+  assert.equal((await as(U.admin, 'update public.groups set position = 0 where id = $1 returning 1', [G.g2])).length, 1);
+  assert.equal((await as(U.lead, 'update public.groups set position = 0 where id = $1 returning 1', [G.g1])).length, 0);
+}));

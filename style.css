@@ -223,3 +223,4 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
 .role-chip button{border:0;background:none;padding:0 0 0 6px;font-size:.75rem;color:var(--dim)}
 .role-add select{width:auto;padding:3px 8px;font-size:.85rem;border-radius:6px;background:var(--chip)}
 .person .tag[title=Lead]{margin-left:0}
+.grip{cursor:grab;color:var(--dim);padding:0 2px;user-select:none}.role-edit.dragging{opacity:.4}.role-edit.drop{box-shadow:0 -2px 0 var(--accent)}.role-edit button.small{padding:3px 7px;flex:0 0 auto}
