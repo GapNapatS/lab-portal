@@ -68,6 +68,7 @@ function joinForm() {
 // ---------- layout ----------
 function render() {
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
+  if (S.obs) { S.obs.disconnect(); S.obs = null; }
   const tabs = [['mine', 'My tasks'], ['news', 'News'], ['files', 'Files'], ['chat', 'Chat']];
   if (isAdmin() || isLead()) tabs.push(['grid', 'Who submitted'], ['manage', 'Set tasks']);
   if (isAdmin()) tabs.push(['people', 'People']);
@@ -315,26 +316,75 @@ async function download(bucket, path, name) {
   location.href = u.signedUrl;
 }
 
-// ---------- News ----------
+// ---------- News (Facebook-style: newest first, Read button; admin alone sees who has seen each post) ----------
+const SIGN_OFF = 'Written by AI, approved by Aj Gap.';
 async function viewNews() {
   const L = await lookups();
   const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100));
+  const ids = items.map(a => a.id);
+  const reads = ids.length ? must(await sb.from('announcement_reads').select('*').in('announcement_id', ids)) : [];
+  let views = [], people = [], gm = [];
+  if (isAdmin() && ids.length) [views, people, gm] = await Promise.all([
+    sb.from('announcement_views').select('*').in('announcement_id', ids),
+    sb.from('members').select('id,name,role,status').eq('status', 'active').neq('role', 'admin').order('name'),
+    sb.from('group_members').select('group_id,member_id'),
+  ]).then(rs => rs.map(must));
   const canPost = isAdmin() || isLead();
+  const short = (t) => new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const seenBlock = (a) => {   // admin only; members are never shown this
+    const audience = a.group_id ? people.filter(p => gm.some(g => g.group_id === a.group_id && g.member_id === p.id)) : people;
+    const v = views.filter(x => x.announcement_id === a.id);
+    const seen = audience.filter(p => v.some(x => x.member_id === p.id)), not = audience.filter(p => !seen.includes(p));
+    return `<details class="seen"><summary>Seen by ${seen.length} of ${audience.length}</summary>
+      ${seen.length ? `<p>Seen: ${seen.map(p => `${esc(p.name)} <span class="dim">(${short(v.find(x => x.member_id === p.id).first_seen_at)})</span>`).join(', ')}</p>` : ''}
+      ${not.length ? `<p class="dim">Not seen yet: ${not.map(p => esc(p.name)).join(', ')}</p>` : ''}</details>`;
+  };
+  const card = (a) => {
+    const r = reads.filter(x => x.announcement_id === a.id), mine = r.some(x => x.member_id === S.user.id);
+    return `<div class="card post" data-post="${a.id}"><h2>${esc(a.title)}</h2>
+      <p class="dim">${scopeChip(a.group_id, L)}${esc(L.name[a.author_id] || '')} · ${fmt(a.created_at)}</p>
+      ${a.body ? `<pre class="text">${esc(a.body)}</pre>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}
+      <div class="post-bar">${isAdmin() ? '' : `<button class="read-btn ${mine ? 'on' : ''}" data-read="${a.id}">${mine ? "✓ I've read this" : "I've read this"}</button>`}
+        ${r.length ? `<span class="dim">Read by ${r.map(x => esc(L.name[x.member_id] || '?')).join(', ')}</span>` : ''}
+        ${isAdmin() || a.author_id === S.user.id ? `<button class="small" data-del-news="${a.id}">Delete</button>` : ''}</div>
+      ${isAdmin() ? seenBlock(a) : ''}</div>`;
+  };
   $view().innerHTML = (canPost ? `<div class="card"><h2>Post an announcement</h2>
       <label>Title</label><input id="n-title" maxlength="120"><label>Message</label><textarea id="n-body"></textarea>
-      <label>For</label>${targetSelect('n-to', L.groups)}<p><button class="primary" id="n-post">Post</button></p></div>` : '') +
-    (items.length ? items.map(a => `<div class="card"><h2>${esc(a.title)}</h2><p class="dim">${scopeChip(a.group_id, L)}${esc(L.name[a.author_id] || '')} · ${fmt(a.created_at)}</p>
-      ${a.body ? `<pre class="text">${esc(a.body)}</pre>` : ''}${isAdmin() || a.author_id === S.user.id ? `<button class="small" data-del-news="${a.id}">Delete</button>` : ''}</div>`).join('')
-      : '<div class="card"><p class="dim">No announcements yet.</p></div>');
+      <label>For</label>${targetSelect('n-to', L.groups)}
+      <label class="check"><input type="checkbox" id="n-email" checked> Also email it to everyone it's for (sending starts with M4)</label>
+      <p><button class="primary" id="n-post">Post</button></p></div>` : '') +
+    (items.length ? items.map(card).join('') : '<div class="card"><p class="dim">No announcements yet.</p></div>');
   if (canPost) document.getElementById('n-post').onclick = () => guard(async () => {
     const title = document.getElementById('n-title').value.trim(); if (!title) throw new Error('Give it a title.');
-    must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(), group_id: document.getElementById('n-to').value || null }));
+    must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(),
+      group_id: document.getElementById('n-to').value || null, email_on_post: document.getElementById('n-email').checked }));
     flash('Posted ✅'); render();
   });
+  $view().querySelectorAll('[data-read]').forEach(b => b.onclick = () => guard(async () => {
+    const id = b.dataset.read;
+    if (b.classList.contains('on')) must(await sb.from('announcement_reads').delete().eq('announcement_id', id).eq('member_id', S.user.id));
+    else must(await sb.from('announcement_reads').insert({ announcement_id: id }));
+    render();
+  }));
   $view().querySelectorAll('[data-del-news]').forEach(b => b.onclick = () => guard(async () => {
     if (!confirm('Delete this announcement?')) return;
+    must(await sb.from('announcement_reads').delete().eq('announcement_id', b.dataset.delNews).eq('member_id', S.user.id));
     must(await sb.from('announcements').delete().eq('id', b.dataset.delNews)); render();
   }));
+  if (!isAdmin()) watchSeen();
+}
+// A post counts as seen once at least 60% of it has been on screen for 1.5 s. Sent in small batches.
+function watchSeen() {
+  const timers = new Map(), queue = new Set();
+  let flushT = null;
+  const flush = () => { flushT = null; const ids = [...queue]; queue.clear(); if (ids.length) sb.rpc('mark_seen', { ids }).then(() => {}, () => {}); };
+  S.obs = new IntersectionObserver((entries) => entries.forEach(e => {
+    const id = e.target.dataset.post;
+    if (e.isIntersecting) { if (!timers.has(id)) timers.set(id, setTimeout(() => { queue.add(id); S.obs?.unobserve(e.target); flushT = flushT || setTimeout(flush, 500); }, 1500)); }
+    else { clearTimeout(timers.get(id)); timers.delete(id); }
+  }), { threshold: 0.6 });
+  $view().querySelectorAll('[data-post]').forEach(el => S.obs.observe(el));
 }
 
 // ---------- Files library ----------
@@ -365,58 +415,241 @@ async function viewFiles() {
   });
 }
 
-// ---------- Chat (channels, live) ----------
+// ---------- Chat (Discord-style, slice 1: sidebar with categories, unread + mentions, grouping, replies, reactions, edit/delete) ----------
+const EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '🙏', '✅', '👀'];
+const GROUP_MIN = 7 * 60e3;   // Discord groups a person's messages sent within 7 minutes
+const hhmm = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
+const dayLabel = (t) => new Date(t).toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'long', year: 'numeric' });
+const initials = (n) => (n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const hue = (id) => [...(id || '')].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 360;
+
 async function viewChat() {
   const L = await lookups();
-  const chans = must(await sb.from('channels').select('*').order('name'));
+  const [chans, un, mineIds] = await Promise.all([sb.from('channels').select('*').order('name'), sb.rpc('channel_unread'),
+    sb.from('messages').select('id').eq('author_id', S.user.id).order('created_at', { ascending: false }).limit(500)]).then(rs => rs.map(must));
+  const C = S.chat = { L, chans, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
+    mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null };
   if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
-  $view().innerHTML = `<div class="row" style="margin-bottom:12px">${chans.map(c => `<button class="small ${c.id === S.chan ? 'primary' : ''}" data-chan="${c.id}" style="flex:0 0 auto"># ${esc(c.name)}</button>`).join('') || '<p class="dim">No channels yet.</p>'}</div>
-    ${isAdmin() ? `<details class="card"><summary>New channel</summary><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. ra-chat">
-      <label>Who's in it</label><select id="c-to"><option value="">Whole lab</option>${L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
-      <p><button class="primary" id="c-add">Create</button></p></details>` : ''}
-    ${S.chan ? `<div class="card"><p class="dim">${scopeChip(chans.find(c => c.id === S.chan).group_id, L)}Gap can read every group channel.</p><div id="msgs" class="msgs"></div>
-      <div class="row" style="margin-top:10px"><textarea id="m-body" placeholder="Write a message (Enter sends, Shift+Enter for a new line)" style="min-height:60px"></textarea></div>
-      <div class="row"><input type="file" id="m-file"><button class="primary" id="m-send" style="flex:0">Send</button></div></div>` : ''}`;
-  $view().querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; render(); });
-  if (isAdmin()) document.getElementById('c-add').onclick = () => guard(async () => {
-    const name = document.getElementById('c-name').value.trim().toLowerCase().replace(/\s+/g, '-'); if (!name) throw new Error('Name the channel.');
-    const c = must(await sb.from('channels').insert({ name, group_id: document.getElementById('c-to').value || null }).select('id').single());
-    S.chan = c.id; render();
-  });
-  if (!S.chan) return;
-  const box = document.getElementById('msgs');
-  const msgHtml = (m) => `<div class="msg-row" data-mid="${m.id}"><b>${esc(L.name[m.author_id] || '?')}</b> <span class="dim">${fmt(m.created_at)}</span>
-    ${isAdmin() || m.author_id === S.user.id ? `<a href="#" class="dim" data-del-msg="${m.id}">delete</a>` : ''}
-    ${m.body ? `<div class="msg-body">${esc(m.body)}</div>` : ''}${m.file_path ? `<div><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}</div>`;
-  const wire = () => {
-    box.querySelectorAll('[data-mfile]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(() => download('chat', a.dataset.mfile, a.dataset.mname)); });
-    box.querySelectorAll('[data-del-msg]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(async () => {
-      if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', a.dataset.delMsg)); a.closest('.msg-row').remove(); }); });
+  // phones show either the channel list or one channel (Discord mobile); the list alone opens nothing and marks nothing read
+  C.listOnly = matchMedia('(max-width:720px)').matches && S.chatPane !== 'chat';
+  $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
+    <aside class="side" id="side"></aside>
+    <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${scopeChip(chans.find(c => c.id === S.chan).group_id, L)}Gap can read every group channel.</span></div>
+      <div class="msgs2" id="msgs"></div>
+      <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
+        <div class="comp-row"><label class="attach" title="Attach a file">＋<input type="file" id="m-file" hidden></label>
+          <textarea id="m-body" rows="1" placeholder="Message #${esc(chans.find(c => c.id === S.chan).name)}"></textarea>
+          <button class="primary" id="m-send">Send</button></div><div id="m-filename" class="dim"></div></div>`
+      : '<div class="pane-head"><span class="dim">No channels yet.</span></div>'}</section></div>`;
+  renderSide();
+  S.rt = sb.channel('chat-live')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => onNewMessage(p.new))
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'channel_id=eq.' + S.chan }, (p) => {
+      const i = C.msgs.findIndex(m => m.id === p.new.id); if (i >= 0) { C.msgs[i] = p.new; renderMsgs(); } })
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'messages' }, (p) => {
+      if (C.msgs.some(m => m.id === p.old.id)) { C.msgs = C.msgs.filter(m => m.id !== p.old.id); renderMsgs(); } })
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'message_reactions' }, (p) => {
+      const r = p.eventType === 'DELETE' ? p.old : p.new; if (!C.msgs.some(m => m.id === r.message_id)) return;
+      C.rx = C.rx.filter(x => !(x.message_id === r.message_id && x.member_id === r.member_id && x.emoji === r.emoji));
+      if (p.eventType === 'INSERT') C.rx.push(r);
+      renderMsgs(); })
+    .subscribe();
+  if (!S.chan || C.listOnly) return;
+  document.getElementById('back').onclick = () => { S.chatPane = 'list'; render(); };
+  const mine = must(await sb.from('channel_reads').select('last_read_at').eq('channel_id', S.chan));
+  C.lastRead = mine[0]?.last_read_at || null;
+  C.msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100)).reverse();
+  C.rx = C.msgs.length ? must(await sb.from('message_reactions').select('*').in('message_id', C.msgs.map(m => m.id))) : [];
+  renderMsgs(true);
+  markRead();
+  bindChat();
+}
+
+function renderSide() {
+  const C = S.chat, cats = [[null, 'Whole lab'], ...C.L.groups.map(g => [g.id, g.name])];
+  const html = cats.map(([gid, label]) => {
+    const list = C.chans.filter(c => (c.group_id || null) === gid); if (!list.length) return '';
+    const key = gid || 'lab', shut = C.collapsed[key];
+    return `<div class="cat"><button class="cat-head" data-cat="${key}">${shut ? '›' : '⌄'} ${esc(label)}</button>
+      ${list.filter(c => !shut || c.id === S.chan || C.unread[c.id]?.m).map(c => {
+        const u = C.unread[c.id] || { n: 0, m: 0 }, on = c.id === S.chan && !C.listOnly;
+        return `<button class="ch ${on ? 'on' : ''} ${!on && u.n ? 'unread' : ''}" data-chan="${c.id}"><span class="hash">#</span>${esc(c.name)}${!on && u.m ? `<span class="badge">${u.m}</span>` : ''}</button>`;
+      }).join('')}</div>`;
+  }).join('');
+  const side = document.getElementById('side');
+  side.innerHTML = (html || '<p class="dim" style="padding:8px">No channels yet.</p>') + (isAdmin() ? '<button class="ch add-ch" id="c-new">＋ New channel</button>' : '');
+  side.querySelectorAll('[data-chan]').forEach(b => b.onclick = () => { S.chan = b.dataset.chan; S.chatPane = 'chat'; render(); });
+  side.querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { C.collapsed[b.dataset.cat] = !C.collapsed[b.dataset.cat]; renderSide(); });
+  if (isAdmin()) document.getElementById('c-new').onclick = () => {
+    dialog(`<h2>New channel</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. ra-chat">
+      <label>Who's in it</label><select id="c-to"><option value="">Whole lab</option>${C.L.groups.map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>
+      <p><button class="primary" id="c-add">Create</button></p>`);
+    document.getElementById('c-add').onclick = () => guard(async () => {
+      const name = document.getElementById('c-name').value.trim().toLowerCase().replace(/\s+/g, '-'); if (!name) throw new Error('Name the channel.');
+      const c = must(await sb.from('channels').insert({ name, group_id: document.getElementById('c-to').value || null }).select('id').single());
+      document.getElementById('dlg').close(); S.chan = c.id; S.chatPane = 'chat'; render();
+    });
   };
-  const add = (m) => { if (box.querySelector(`[data-mid="${m.id}"]`)) return; box.querySelector('p.dim')?.remove(); box.insertAdjacentHTML('beforeend', msgHtml(m)); wire(); box.scrollTop = box.scrollHeight; };
-  const msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100));
-  box.innerHTML = msgs.length ? '' : '<p class="dim">No messages yet. Say hello.</p>';
-  msgs.reverse().forEach(add);
-  // live: the database only sends messages this person is allowed to read
-  S.rt = sb.channel('chat-' + S.chan).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: 'channel_id=eq.' + S.chan }, (p) => add(p.new)).subscribe();
-  const send = document.getElementById('m-send');
+}
+
+// Mentions are stored as <@member id> (as Discord does) and typed as @Full Name.
+const showMentions = (body, L) => esc(body).replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`);
+const toTyped = (body, L) => (body || '').replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'));
+function toStored(text, L) {
+  const names = Object.entries(L.name).sort((a, b) => b[1].length - a[1].length);
+  for (const [id, n] of names) text = text.split('@' + n).join(`<@${id}>`);
+  return text;
+}
+
+function renderMsgs(toBottom) {
+  const C = S.chat, L = C.L, box = document.getElementById('msgs'); if (!box) return;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const draft = C.editing && document.getElementById('edit-box')?.value;   // live updates must not wipe an edit in progress
+  let html = '', prev = null, newShown = false;
+  for (const m of C.msgs) {
+    const isNew = !newShown && C.lastRead && m.author_id !== S.user.id && new Date(m.created_at) > new Date(C.lastRead);
+    if (!prev || bkkDate(prev.created_at) !== bkkDate(m.created_at)) html += `<div class="divider"><span>${dayLabel(m.created_at)}</span></div>`;
+    if (isNew) { html += '<div class="divider new"><span>NEW</span></div>'; newShown = true; }
+    const compact = prev && !isNew && !m.reply_to && prev.author_id === m.author_id && bkkDate(prev.created_at) === bkkDate(m.created_at)
+      && new Date(m.created_at) - new Date(prev.created_at) < GROUP_MIN;
+    html += msgHtml(m, compact, L);
+    prev = m;
+  }
+  box.innerHTML = html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>';
+  if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) nw.scrollIntoView({ block: 'center' }); else box.scrollTop = box.scrollHeight; }
+  else if (nearBottom) box.scrollTop = box.scrollHeight;
+  if (C.editing) { const t = document.getElementById('edit-box'); if (t) { if (typeof draft === 'string') t.value = draft; t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
+}
+function msgHtml(m, compact, L) {
+  const C = S.chat, name = L.name[m.author_id] || 'Former member', own = m.author_id === S.user.id;
+  const ref = m.reply_to && C.msgs.find(x => x.id === m.reply_to);
+  const rx = {}; C.rx.filter(r => r.message_id === m.id).forEach(r => (rx[r.emoji] = rx[r.emoji] || []).push(r.member_id));
+  const mentionsMe = (m.body || '').includes(`<@${S.user.id}>`) || (ref && ref.author_id === S.user.id && !own);
+  const body = C.editing === m.id
+    ? `<textarea id="edit-box" class="edit-box">${esc(toTyped(m.body, L))}</textarea><div class="dim small-note">Enter to save · Esc to cancel</div>`
+    : `${m.body ? showMentions(m.body, L) : ''}${m.edited_at ? ' <span class="dim edited">(edited)</span>' : ''}`;
+  return `<div class="m ${compact ? 'compact' : ''} ${m.reply_to ? 'has-ref' : ''} ${mentionsMe ? 'mentioned' : ''}" data-mid="${m.id}">
+    ${m.reply_to ? `<div class="reply-ref" data-jump="${m.reply_to}">↱ ${ref ? `<b>@${esc(L.name[ref.author_id] || '?')}</b> ${esc(toTyped(ref.body, L).slice(0, 90)) || '📎 file'}` : '<i>an earlier message</i>'}</div>` : ''}
+    ${compact ? `<span class="hover-time">${hhmm(m.created_at)}</span>`
+      : `<span class="avatar" style="background:hsl(${hue(m.author_id)} 45% 45%)">${esc(initials(name))}</span>
+         <div class="m-head"><b>${esc(name)}</b> <span class="dim time">${fmt(m.created_at)}</span></div>`}
+    <div class="m-body">${body}</div>
+    ${m.file_path ? `<div class="m-file"><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}
+    ${Object.keys(rx).length ? `<div class="rx">${Object.entries(rx).map(([e, who]) => `<button class="rx-chip ${who.includes(S.user.id) ? 'on' : ''}" data-rx="${esc(e)}" title="${esc(who.map(w => L.name[w] || '?').join(', '))}">${esc(e)} ${who.length}</button>`).join('')}</div>` : ''}
+    <div class="m-actions"><button data-act="react" title="Add reaction">😊</button><button data-act="reply" title="Reply">↩</button>
+      ${own ? '<button data-act="edit" title="Edit">✏️</button>' : ''}${own || isAdmin() ? '<button data-act="del" title="Delete">🗑</button>' : ''}</div>
+  </div>`;
+}
+
+function onNewMessage(m) {
+  const C = S.chat;
+  if (m.channel_id === S.chan && !C.listOnly) {
+    if (C.msgs.some(x => x.id === m.id)) return;
+    C.msgs.push(m); renderMsgs(); markRead();
+  } else if (m.author_id !== S.user.id && C.chans.some(c => c.id === m.channel_id)) {
+    const u = C.unread[m.channel_id] = C.unread[m.channel_id] || { n: 0, m: 0 };
+    u.n++; if ((m.body || '').includes(`<@${S.user.id}>`) || (m.reply_to && S.chat.mine?.has(m.reply_to))) u.m++;
+    renderSide();
+  }
+}
+let markT = null;
+function markRead() {
+  // Discord marks a channel read only while you are looking at it: not while the window is hidden
+  if (document.hidden) return;
+  const ch = S.chan; clearTimeout(markT);
+  markT = setTimeout(() => { if (S.tab === 'chat' && S.chan === ch && !S.chat?.listOnly) sb.rpc('mark_channel_read', { ch }).then(() => {}, () => {}); }, 800);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.tab === 'chat' && S.chan && S.chat && !S.chat.listOnly) markRead(); });
+
+function setReply(id) {
+  const C = S.chat; C.replyTo = id;
+  const m = id && C.msgs.find(x => x.id === id);
+  document.getElementById('reply-bar').innerHTML = m ? `<div class="reply-bar"><span>Replying to <b>${esc(C.L.name[m.author_id] || '?')}</b></span><button class="small" id="reply-x">✕</button></div>` : '';
+  if (m) { document.getElementById('reply-x').onclick = () => setReply(null); document.getElementById('m-body').focus(); }
+}
+
+async function toggleReaction(mid, emoji) {
+  const C = S.chat, have = C.rx.find(r => r.message_id === mid && r.member_id === S.user.id && r.emoji === emoji);
+  if (have) { must(await sb.from('message_reactions').delete().eq('message_id', mid).eq('member_id', S.user.id).eq('emoji', emoji)); C.rx = C.rx.filter(r => r !== have); }
+  else { const r = must(await sb.from('message_reactions').insert({ message_id: mid, emoji }).select('*').single());
+    if (!C.rx.some(x => x.message_id === mid && x.member_id === S.user.id && x.emoji === emoji)) C.rx.push(r); }
+  renderMsgs();
+}
+async function saveEdit(mid) {
+  const C = S.chat, t = document.getElementById('edit-box'), m = C.msgs.find(x => x.id === mid);
+  const body = toStored(t.value.trim(), C.L);
+  if (!body && !m.file_path) throw new Error('A message needs some text. Use delete to remove it.');
+  if (body !== m.body) Object.assign(m, must(await sb.from('messages').update({ body: body || null }).eq('id', mid).select('*').single()));
+  C.editing = null; renderMsgs();
+}
+
+function bindChat() {
+  const C = S.chat, box = document.getElementById('msgs'), ta = document.getElementById('m-body'), send = document.getElementById('m-send'), fileIn = document.getElementById('m-file');
+  box.onclick = (e) => guard(async () => {
+    const el = e.target, row = el.closest('.m'), mid = row?.dataset.mid;
+    if (el.closest('[data-mfile]')) { e.preventDefault(); const a = el.closest('[data-mfile]'); return download('chat', a.dataset.mfile, a.dataset.mname); }
+    if (el.closest('[data-jump]')) { const t = box.querySelector(`[data-mid="${el.closest('[data-jump]').dataset.jump}"]`); if (t) { t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1500); } return; }
+    if (el.closest('[data-rx]')) return toggleReaction(mid, el.closest('[data-rx]').dataset.rx);
+    if (el.closest('[data-pick]')) return toggleReaction(mid, el.closest('[data-pick]').dataset.pick);
+    const act = el.closest('[data-act]')?.dataset.act;
+    if (act === 'reply') return setReply(mid);
+    if (act === 'edit') { C.editing = mid; return renderMsgs(); }
+    if (act === 'del') { if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', mid)); C.msgs = C.msgs.filter(m => m.id !== mid); return renderMsgs(); }
+    if (act === 'react') { box.querySelectorAll('.rx-pick').forEach(p => p.remove());
+      row.insertAdjacentHTML('beforeend', `<div class="rx-pick">${EMOJI.map(x => `<button data-pick="${x}">${x}</button>`).join('')}</div>`); return; }
+    if (row && !el.closest('textarea')) { box.querySelectorAll('.m.show-actions').forEach(r => r !== row && r.classList.remove('show-actions')); row.classList.toggle('show-actions'); }
+  });
+  box.onkeydown = (e) => {
+    if (e.target.id !== 'edit-box') return;
+    if (e.key === 'Escape') { C.editing = null; renderMsgs(); }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); guard(() => saveEdit(C.editing)); }
+  };
+  // @mention picker
+  const pop = document.getElementById('mention-pop'); let sel = 0, hits = [];
+  const query = () => { const m = /@([^@\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : null; };
+  const showPop = () => {
+    const q = query(); hits = q === null ? [] : Object.entries(C.L.name).filter(([id, n]) => id !== S.user.id && n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
+    pop.hidden = !hits.length; sel = Math.min(sel, Math.max(hits.length - 1, 0));
+    pop.innerHTML = hits.map(([id, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-pick-name="${i}">@${esc(n)}</div>`).join('');
+  };
+  const pick = (i) => { const q = query(); const pos = ta.selectionStart - q.length - 1;
+    ta.value = ta.value.slice(0, pos) + '@' + hits[i][1] + ' ' + ta.value.slice(ta.selectionStart); ta.focus();
+    ta.selectionStart = ta.selectionEnd = pos + hits[i][1].length + 2; pop.hidden = true; };
+  pop.onmousedown = (e) => { const d = e.target.closest('[data-pick-name]'); if (d) { e.preventDefault(); pick(+d.dataset.pickName); } };
+  ta.oninput = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; showPop(); };
+  ta.onkeydown = (e) => {
+    if (!pop.hidden && hits.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length; return showPop(); }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); return pick(sel); }
+      if (e.key === 'Escape') { pop.hidden = true; return; }
+    }
+    if (e.key === 'Escape' && C.replyTo) return setReply(null);
+    if (e.key === 'ArrowUp' && !ta.value) {   // Discord: Up in an empty box edits your last message
+      const last = [...C.msgs].reverse().find(m => m.author_id === S.user.id); if (last) { e.preventDefault(); C.editing = last.id; renderMsgs(); } return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
+  };
+  fileIn.onchange = () => { document.getElementById('m-filename').textContent = fileIn.files[0] ? '📎 ' + fileIn.files[0].name : ''; };
   send.onclick = () => guard(async () => {
-    const body = document.getElementById('m-body').value.trim(), file = document.getElementById('m-file').files[0];
+    const body = toStored(ta.value.trim(), C.L), file = fileIn.files[0];
     if (!body && !file) return;
     if (file && file.size > MAX) throw new Error('File is over 20 MB.');
     send.disabled = true;
     try {
-      const row = { channel_id: S.chan, body: body || null };
+      const row = { channel_id: S.chan, body: body || null, reply_to: C.replyTo };
       if (file) {
         const key = `${S.chan}/${S.user.id}/${Date.now()}${safeExt(file.name)}`;
         must(await sb.storage.from('chat').upload(key, file, { contentType: file.type || 'application/octet-stream' }));
         Object.assign(row, { file_path: key, file_name: file.name });
       }
-      add(must(await sb.from('messages').insert(row).select('*').single()));
-      document.getElementById('m-body').value = ''; document.getElementById('m-file').value = '';
+      const m = must(await sb.from('messages').insert(row).select('*').single());
+      if (!C.msgs.some(x => x.id === m.id)) C.msgs.push(m);
+      C.mine.add(m.id);
+      ta.value = ''; ta.style.height = 'auto'; fileIn.value = ''; document.getElementById('m-filename').textContent = '';
+      setReply(null); C.lastRead = new Date().toISOString(); renderMsgs(true); markRead();
     } finally { send.disabled = false; }
   });
-  document.getElementById('m-body').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); } };
 }
 
 // ---------- boot ----------

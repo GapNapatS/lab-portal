@@ -88,11 +88,11 @@ test('C3 the whole-lab channel: every active member; pending and removed cannot 
   await refused(post(as, U.pend, CH.lab));
   await refused(post(as, U.gone, CH.lab));
 }));
-test('C4 author and time are set by the server; nobody edits; author or admin deletes', () => withTx(async ({ as, root }) => {
+test('C4 author and time are set by the server; only the author edits (M3b, see D3); author or admin deletes', () => withTx(async ({ as, root }) => {
   await channels(root);
   const [m] = await as(U.m1, "insert into public.messages (channel_id, body, author_id, created_at) values ($1, 'x', $2, '2000-01-01') returning *", [CH.lab, U.m2]);
   assert.equal(m.author_id, U.m1); assert.ok(Math.abs(new Date(m.created_at) - Date.now()) < 120000);
-  assert.equal((await as(U.m1, "update public.messages set body = 'edited' where id = $1 returning id", [m.id]).catch(() => [])).length, 0);
+  assert.equal((await as(U.m2, "update public.messages set body = 'edited' where id = $1 returning id", [m.id]).catch(() => [])).length, 0);
   assert.equal((await as(U.m2, 'delete from public.messages where id = $1 returning id', [m.id])).length, 0);
   assert.equal((await as(U.m1, 'delete from public.messages where id = $1 returning id', [m.id])).length, 1);
 }));
