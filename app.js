@@ -55,7 +55,7 @@ async function start(user) {
   if (S.me.status === 'pending') return info('Your request to join is waiting for Gap to approve it. You will see your tasks here once approved.');
   if (S.me.status === 'removed') return info('Your access to the lab portal has ended. If this is a mistake, ask Gap.');
   S.leadOf = must(await sb.from('group_members').select('group_id').eq('member_id', user.id).eq('is_lead', true)).map(r => r.group_id);
-  await loadAvatars();
+  await Promise.all([loadAvatars(), loadPrefs()]);
   accountMenu();
   initPeople();
   render();
@@ -121,6 +121,7 @@ function joinForm() {
 const canCreate = () => isAdmin() || isLead();
 const TABS = [['tasks', '☑️', 'Tasks'], ['news', '📰', 'News'], ['create'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
 function render() {
+  S.seq = (S.seq || 0) + 1;
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
   if (S.obs) { S.obs.disconnect(); S.obs = null; }
   if (!['tasks', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
@@ -151,7 +152,9 @@ function createChooser() {
 
 // ---------- Tasks: "My tasks | Who submitted" switch (admins and leads) ----------
 async function viewTasks() {
+  const my = S.seq;
   if (S.compose === 'task') { S.compose = null; const d = await loadTasks(); return taskForm(null, d, ...(await formLists())); }
+  if (my !== S.seq) return;
   if (!canCreate()) return viewMine();
   S.taskView = S.taskView || (isAdmin() ? 'who' : 'mine');
   $view().innerHTML = `<div class="seg" role="tablist">${[['mine', 'My tasks'], ['who', 'Who submitted']].map(([k, l]) =>
@@ -180,10 +183,12 @@ function assignedToMe(t, d) {
 }
 
 async function viewMine(box = $view()) {
+  const my = S.seq;
   const d = await loadTasks();
   const mine = d.tasks.filter(t => t.status !== 'draft' && assignedToMe(t, d)); S.gmAll = d.gm;
   const subs = must(await sb.from('submissions').select('*').order('submitted_at', { ascending: false }));
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
+  if (my !== S.seq) return;
   if (!mine.length) { box.innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
   box.innerHTML = mine.map(t => {
     const ps = d.parts.filter(p => p.task_id === t.id);
@@ -523,6 +528,7 @@ function lightbox(list, urls, start) {
 }
 
 async function viewNews() {
+  const my = S.seq;
   const L = await lookups();
   const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100)).filter(a => seesGroup(a.group_id));
   const ids = items.map(a => a.id);
@@ -576,6 +582,7 @@ async function viewNews() {
           ${targetSelect('n-to', L.groups)}</div>
         <label class="check"><input type="checkbox" id="n-email" checked> Also email it (sending starts with M4)</label>
         <div class="c-row end"><button id="n-cancel">Cancel</button><button class="primary" id="n-post">Post</button></div></div></div>` : '';
+  if (my !== S.seq) return;
   $view().innerHTML = composer + (items.length ? (fresh.length ? '<div class="news-sep new">New for you</div>' + fresh.map(card).join('') : '') + '<div class="news-sep caught"><span>✓ You’re all caught up</span><small>' + (fresh.length && older.length ? 'Everything above is new to you. Below is what you’ve already seen.' : '') + '</small></div>' + older.map(card).join('') : '<div class="fb-card"><p class="dim" style="padding:16px">No announcements yet.</p></div>');
 
   if (canPost) {
@@ -788,8 +795,12 @@ const FICON = [[/\.pdf$/i, '📕'], [/\.(docx?|odt|rtf)$/i, '📘'], [/\.(xlsx?|
   [/\.(png|jpe?g|gif|webp|heic|svg)$/i, '🖼️'], [/\.(mp4|mov|avi|mkv|webm)$/i, '🎬'], [/\.(mp3|wav|m4a|ogg)$/i, '🎵'], [/\.(zip|rar|7z|gz)$/i, '🗜️']];
 const ficon = (n) => (FICON.find(([r]) => r.test(n || '')) || [0, '📄'])[1];
 const kb = (b) => b == null ? '' : b < 1e6 ? Math.max(1, Math.round(b / 1e3)) + ' KB' : (b / 1e6).toFixed(1) + ' MB';
-function fileViewPref() { try { return localStorage.getItem('fileView') || 'grid'; } catch { return 'grid'; } }
+function fileViewPref() { const p = S.prefs && S.prefs.fileView; if (p) return p; try { return localStorage.getItem('fileView') || 'grid'; } catch { return 'grid'; } }
+async function loadPrefs() { try { const r = await sb.from('member_profiles').select('prefs').eq('member_id', S.user.id).maybeSingle(); S.prefs = (r.data && r.data.prefs) || {}; } catch { S.prefs = {}; } }
+function savePref(k, v) { S.prefs = { ...(S.prefs || {}), [k]: v }; try { localStorage.setItem(k, v); } catch {}
+  if (!preview()) sb.from('member_profiles').upsert({ member_id: S.user.id, prefs: S.prefs }, { onConflict: 'member_id' }).then(() => {}, () => {}); }
 async function viewFiles() {
+  const my = S.seq;
   const L = await lookups();
   const [folders, files, mine] = await Promise.all([sb.from('library_folders').select('*').order('name'),
     sb.from('library_files').select('*').order('title'), sb.from('group_members').select('group_id').eq('member_id', S.user.id)]).then(rs => rs.map(must));
@@ -836,23 +847,40 @@ async function viewFiles() {
     if (pf) cols.push(`<div class="col col-prev"><div class="prev-ic">${ficon(pf.file_name)}</div><b>${esc(pf.title)}</b><p class="dim small-note">${esc(pf.file_name)}<br>${esc(L.name[pf.uploaded_by] || '')} · ${fmt(pf.created_at)}${pf.file_size ? ' · ' + kb(pf.file_size) : ''}</p><button class="primary" data-dl="${pf.id}">Open / download</button></div>`);
     body = cols.join('');
   }
+  if (view === 'tree' && !q) {
+    const open = S.treeOpen = S.treeOpen || new Set();
+    const rows = (gid, parent, depth) => {
+      const ff = fo.filter(f => (f.group_id || null) === gid && (f.parent_id || null) === parent), fl = fi.filter(f => (f.group_id || null) === gid && (f.folder_id || null) === parent);
+      if (!ff.length && !fl.length) return depth ? `<div class="tr-empty dim" style="padding-left:${depth * 20 + 40}px">Empty</div>` : '<p class="dim" style="padding:10px">This folder is empty.</p>';
+      return ff.map(f => item('folder', f).replace('<div class="dv-item"', `<div class="dv-item tr-row" style="--d:${depth}"`).replace('<span class="dv-ic">', `<button class="tr-tog" data-tog="${f.id}" aria-label="${open.has(f.id) ? 'Close' : 'Open'} ${esc(f.name)}">${open.has(f.id) ? '▾' : '▸'}</button><span class="dv-ic">`)
+        + (open.has(f.id) ? rows(gid, f.id, depth + 1) : '')).join('')
+        + fl.map(f => item('file', f).replace('<div class="dv-item"', `<div class="dv-item tr-row" style="--d:${depth}"`).replace('<span class="dv-ic">', '<span class="tr-tog"></span><span class="dv-ic">')).join('');
+    };
+    body = D.gid === undefined
+      ? drives.map(d => { const k = 'd:' + (d.gid || 'lab'); return `<div class="dv-item tr-row drive" style="--d:0" data-tdrive="${k}" tabindex="0"><button class="tr-tog" data-tog="${k}" aria-label="Open ${esc(d.name)}">${open.has(k) ? '▾' : '▸'}</button><span class="dv-ic">🗂️</span><span class="dv-name">${esc(d.name)}</span><span class="dv-sub dim"></span></div>` + (open.has(k) ? rows(d.gid, null, 1) : ''); }).join('')
+      : rows(D.gid, D.folder, 0);
+  }
   const inDrive = !q && D.gid !== undefined;
+  if (my !== S.seq) return;
   $view().innerHTML = `<div class="dv-bar"><input id="dv-q" type="search" placeholder="🔍 Search files and folders" value="${esc(S.fileSearch || '')}">
-      <div class="seg dv-seg"><button data-fv="grid" class="${view === 'grid' ? 'on' : ''}" aria-label="Grid">▦</button><button data-fv="list" class="${view === 'list' ? 'on' : ''}" aria-label="List">☰</button><button data-fv="cols" class="${view === 'cols' ? 'on' : ''}" aria-label="Columns" title="Columns">▥</button></div>
+      <div class="seg dv-seg"><button data-fv="grid" class="${view === 'grid' ? 'on' : ''}" aria-label="Grid">▦</button><button data-fv="list" class="${view === 'list' ? 'on' : ''}" aria-label="List">☰</button><button data-fv="tree" class="${view === 'tree' ? 'on' : ''}" aria-label="List with folders that open in place" title="List with folders that open in place">▸≡</button><button data-fv="cols" class="${view === 'cols' ? 'on' : ''}" aria-label="Columns" title="Columns">▥</button></div>
       ${inDrive && canEdit(D.gid) ? '<button class="primary" id="dv-new">＋ New</button>' : ''}</div>
     <div class="dv-crumbs">${crumbs}</div><div class="dv ${view}">${body}</div><input type="file" id="dv-up" multiple hidden>`;
   const go = (gid, folder) => { S.drive = { gid, folder }; S.fileSearch = ''; S.colFile = null; render(); };
   const qi = document.getElementById('dv-q'); let qt;
   qi.oninput = () => { clearTimeout(qt); qt = setTimeout(() => { S.fileSearch = qi.value; render(); setTimeout(() => { const n = document.getElementById('dv-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 50); }, 300); };
-  $view().querySelectorAll('[data-fv]').forEach(b => b.onclick = () => { try { localStorage.setItem('fileView', b.dataset.fv); } catch {} render(); });
+  $view().querySelectorAll('[data-fv]').forEach(b => b.onclick = () => { savePref('fileView', b.dataset.fv); render(); });
   $view().querySelectorAll('[data-crumb]').forEach(a => a.onclick = (e) => { e.preventDefault(); const c = a.dataset.crumb; c === 'root' ? go(undefined, null) : go(D.gid, c === 'top' ? null : c); });
   $view().querySelectorAll('[data-drive]').forEach(el => el.onclick = () => go(el.dataset.drive || null, null));
   $view().querySelectorAll('.dv-item[data-kind]').forEach(el => el.onclick = (e) => {
     if (e.target.closest('[data-more]')) return;
-    if (el.dataset.kind === 'folder') { const f = fo.find(x => x.id === el.dataset.id); go(f.group_id || null, f.id); }
+    if (el.dataset.kind === 'folder' && view === 'tree') { const t = S.treeOpen; t.has(el.dataset.id) ? t.delete(el.dataset.id) : t.add(el.dataset.id); render(); }
+    else if (el.dataset.kind === 'folder') { const f = fo.find(x => x.id === el.dataset.id); go(f.group_id || null, f.id); }
     else if (view === 'cols') { S.colFile = el.dataset.id; render(); }
     else { const f = fi.find(x => x.id === el.dataset.id); guard(() => download('library', f.file_path, f.file_name)); }
   });
+  $view().querySelectorAll('[data-tog]').forEach(b => b.onclick = (e) => { e.stopPropagation(); const t = S.treeOpen, k = b.dataset.tog; t.has(k) ? t.delete(k) : t.add(k); render(); });
+  $view().querySelectorAll('[data-tdrive]').forEach(el => el.onclick = () => { const t = S.treeOpen, k = el.dataset.tdrive; t.has(k) ? t.delete(k) : t.add(k); render(); });
   $view().querySelectorAll('[data-dl]').forEach(b => b.onclick = () => { const f = fi.find(x => x.id === b.dataset.dl); guard(() => download('library', f.file_path, f.file_name)); });
   const dvEl = $view().querySelector('.dv.cols'); if (dvEl) dvEl.scrollLeft = dvEl.scrollWidth;
   $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
@@ -912,9 +940,11 @@ const initials = (n) => (n || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join(
 const hue = (id) => [...(id || '')].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 7) % 360;
 
 async function viewChat() {
+  const my = S.seq;
   const L = await lookups();
   let [chans, un, mineIds] = await Promise.all([sb.from('channels').select('*').order('name'), sb.rpc('channel_unread'),
     sb.from('messages').select('id').eq('author_id', S.user.id).order('created_at', { ascending: false }).limit(500)]).then(rs => rs.map(must));
+  if (my !== S.seq) return;
   chans = chans.filter(c => seesGroup(c.group_id));
   const C = S.chat = { L, chans, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
     mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null };

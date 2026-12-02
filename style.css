@@ -297,3 +297,13 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 .dv.cols .col-prev{flex:0 0 260px;padding:18px 14px;text-align:center}.prev-ic{font-size:3.4rem;line-height:1.2}
 @media (max-width:720px){.dv.cols .col{flex-basis:70vw}}
 .dv.cols .sel .dv-more{color:#fff}
+
+/* Files: list with folders that open in place (Finder list view) */
+.dv.tree{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.dv.tree .tr-row{display:grid;grid-template-columns:22px 28px minmax(0,1fr) auto 34px;gap:6px;align-items:center;padding:7px 12px 7px calc(12px + var(--d) * 20px);border-bottom:1px solid var(--line);cursor:pointer;position:relative}
+.dv.tree .tr-row.drive{grid-template-columns:22px 28px minmax(0,1fr) auto}
+.dv.tree .tr-row:hover{background:var(--chip)}
+.dv.tree .dv-ic{font-size:1.2rem}.dv.tree .dv-sub{font-size:.78rem;text-align:right}.dv.tree .dv-more{position:static}
+.tr-tog{border:0;background:none;color:var(--dim);font-size:.9rem;padding:0;width:22px;height:22px;cursor:pointer}
+.tr-empty{font-size:.8rem;padding:6px 0;border-bottom:1px solid var(--line)}
+@media (max-width:720px){.dv.tree .dv-sub{display:none}.dv.tree .tr-row{grid-template-columns:22px 28px minmax(0,1fr) 34px}}

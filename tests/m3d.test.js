@@ -100,3 +100,14 @@ test('PR7 avatar_paths() lists photos of active members for active members only'
   assert.equal((await as(U.pend, 'select * from public.avatar_paths()')).length, 0);
   await refused(as(null, 'select * from public.avatar_paths()'));
 }));
+
+// ---------- Per-person view settings (Gap, 2 Dec: "next time I reopen this it needs to stay as columns") ----------
+test('PR8 each person keeps their own view settings (prefs); nobody else reads them, profile_of never shows them', () => withTx(async ({ as }) => {
+  await as(U.m1, `insert into public.member_profiles (member_id, prefs) values ($1, '{"fileView":"cols"}')
+                  on conflict (member_id) do update set prefs = excluded.prefs`, [U.m1]);
+  assert.equal((await as(U.m1, 'select prefs from public.member_profiles where member_id = $1', [U.m1]))[0].prefs.fileView, 'cols');
+  assert.equal((await as(U.m2, 'select prefs from public.member_profiles where member_id = $1', [U.m1])).length, 0);
+  assert.equal((await as(U.m1, "update public.member_profiles set prefs = '{\"fileView\":\"tree\"}' where member_id = $1 returning 1", [U.m1])).length, 1);
+  const p = (await as(U.admin, 'select public.profile_of($1) as p', [U.m1]))[0].p;
+  assert.equal(p.prefs, undefined);
+}));
