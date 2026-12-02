@@ -264,3 +264,36 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
   .bar button{font-size:0;padding:8px 12px;gap:0}
   .bar button .ic{font-size:1.25rem}
 }
+
+.news-sep{max-width:640px;margin:6px auto 12px;text-align:center;color:var(--dim);font-size:.85rem}
+.news-sep.new{text-align:left;font-weight:600;padding-left:4px}
+.news-sep.caught{display:flex;flex-direction:column;gap:2px;padding:10px 0;border-top:2px solid var(--line);border-bottom:2px solid var(--line);margin:14px auto}
+.news-sep.caught span{font-weight:600;color:var(--text,inherit)}
+/* Settings pop-up: tabs left, controls middle (tabs become a strip on phones) */
+dialog:has(.set){width:min(860px,96vw);max-width:96vw;padding:0;overflow:hidden}
+dialog:has(.set) #dlg-body{margin:0}
+.set{display:flex;min-height:min(520px,80vh);max-height:80vh}
+.set-tabs{flex:0 0 190px;background:var(--chip);padding:14px 8px;display:flex;flex-direction:column;gap:2px;overflow:auto}
+.set-tabs button{display:flex;gap:10px;align-items:center;text-align:left;border:0;background:none;border-radius:8px;padding:9px 12px;color:var(--ink)}
+.set-tabs button:hover{background:rgba(127,127,127,.15)}.set-tabs button.on{background:var(--card);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.set-main{flex:1;min-width:0;padding:18px 22px;overflow:auto}
+.set-main h2{margin-top:0}
+.vis-row{display:flex;gap:8px;align-items:flex-start}.vis-row input,.vis-row textarea{flex:1;min-width:0}.vis-row select{flex:0 0 185px;width:185px}
+.req-mark{font-size:.7rem;background:var(--chip);border-radius:999px;padding:1px 8px;color:var(--dim);margin-left:6px;font-weight:400}
+.set-photo{display:flex;gap:14px;align-items:center;margin:10px 0 6px}
+.avatar.big{position:static;width:72px;height:72px;font-size:1.3rem;overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+@media (max-width:720px){.set{flex-direction:column}.set-tabs{flex:0 0 auto;flex-direction:row;overflow-x:auto;padding:8px}.set-tabs button{white-space:nowrap;padding:8px 12px}
+ .vis-row{flex-direction:column}.vis-row select{flex:0 0 auto;width:100%}}
+header:has(.acct-menu:not([hidden])){z-index:10}
+/* Files: Finder-style column view */
+.dv.cols{display:flex;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px;height:min(62vh,520px)}
+.dv.cols .col{flex:0 0 240px;border-right:1px solid var(--line);overflow-y:auto}.dv.cols .col:last-child{border-right:0}
+.dv.cols .col-item{display:grid;grid-template-columns:28px 1fr 14px 30px;gap:8px;align-items:center;padding:8px 10px;cursor:pointer;position:relative}
+.dv.cols .col-item.drive{grid-template-columns:28px 1fr 14px}
+.dv.cols .col-item .dv-sub{display:none}.dv.cols .col-item:hover{background:var(--chip)}
+.dv.cols .col-item.sel{background:#2f6fe4;color:#fff}.dv.cols .col-item.sel .dim{color:#dbe6fb}
+.dv.cols .dv-ic{font-size:1.25rem}.dv.cols .dv-name{font-size:.9rem;word-break:break-word}.dv.cols .dv-chev{color:var(--dim);text-align:center}.dv.cols .sel .dv-chev{color:#fff}
+.dv.cols .dv-more{position:static}
+.dv.cols .col-prev{flex:0 0 260px;padding:18px 14px;text-align:center}.prev-ic{font-size:3.4rem;line-height:1.2}
+@media (max-width:720px){.dv.cols .col{flex-basis:70vw}}
+.dv.cols .sel .dv-more{color:#fff}

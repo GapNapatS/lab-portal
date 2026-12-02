@@ -28,6 +28,7 @@ const seesGroup = (gid) => !gid || !preview() || S.viewAs.groups.includes(gid);
 function must({ data, error }) { if (error) throw error; return data; }
 function flash(msg, err) { const d = document.createElement('div'); d.className = 'msg' + (err ? ' err' : ''); d.textContent = msg; $app.prepend(d); setTimeout(() => d.remove(), 6000); }
 async function guard(fn) { try { await fn(); } catch (e) { console.error(e); flash(e.message || String(e), true); } }
+document.addEventListener('click', (e) => { if (e.target.id === 'dlg-close' && S.setDirty && document.querySelector('.set') && !confirm('You have unsaved changes. Close without saving?')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 function dialog(html) { document.getElementById('dlg-body').innerHTML = html; document.getElementById('dlg').showModal(); }
 document.getElementById('dlg-close').onclick = () => document.getElementById('dlg').close();
 
@@ -79,12 +80,11 @@ function accountMenu() {
       ${admin ? (preview() ? `<button class="menu-item" id="mv-exit"><span class="mi">🛡️</span>Back to admin view</button>`
         : `<div class="menu-item" style="cursor:default"><span class="mi">👀</span>View as student</div>
            <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
-      <div class="menu-item" style="cursor:default"><span class="mi">🌓</span>Appearance</div>
-      <div class="menu-sub"><div class="seg">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme-set="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <button class="menu-item" id="open-settings"><span class="mi">⚙️</span>Settings</button>
       <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
       <div class="menu-sep"></div>
       <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
-    menu.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => { setTheme(b.dataset.themeSet); fill(); });
+    document.getElementById('open-settings').onclick = () => { close(); guard(() => openSettings('profile')); };
     const as = document.getElementById('mv-as');
     if (as) as.onchange = () => { if (!as.value) return; const g = groups.find(x => x.id === as.value);
       S.viewAs = { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
@@ -391,12 +391,7 @@ async function renderPeople() {
         <button class="small primary" data-approve="${r.id}">Approve</button><button class="small" data-reject="${r.id}" aria-label="Reject">✕</button></div></div>`).join('')}` : ''}
     ${[...sections.values()].filter(s => s.list.length).map(s => `<div class="role-head">${s.color ? `<span class="dot" style="background:${s.color}"></span>` : ''}${esc(s.label)} — ${s.list.length}</div>${s.list.map(row).join('')}`).join('')}
     ${invited.length ? `<div class="role-head">Invited, not joined yet — ${invited.length}</div>${invited.map(r => `<button class="person invited" data-invited="${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="pname">${esc(r.name)}</span></button>`).join('')}` : ''}
-    ${isAdmin() ? `<details class="roles-admin"><summary class="role-head">⚙ Roles and invites</summary>
-      <p class="dim small-note" style="margin:4px 0">Drag ⠿ (or ↑ ↓) to set the order: a person is listed under their highest role.</p>
-      ${groups.map((g, i) => `<div class="role-edit" draggable="true" data-gpos="${g.id}"><span class="grip" title="Drag to reorder">⠿</span><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gmove="${g.id}|-1" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="small" data-gmove="${g.id}|1" ${i < groups.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
-      <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
-      <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
-      ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</details>` : ''}`;
+`;
   document.getElementById('pp-x').onclick = () => setPeople(false);
   const again = async () => { await renderPeople(); };
   const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await again(); };
@@ -411,38 +406,6 @@ async function renderPeople() {
   box.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
   box.querySelectorAll('[data-person]').forEach(b => b.onclick = () => profileCard(b.dataset.person));
   box.querySelectorAll('[data-invited]').forEach(b => b.onclick = () => guard(() => invitedCard(b.dataset.invited)));
-  if (!isAdmin()) return;
-  box.querySelectorAll('[data-gcolor]').forEach(i => i.onchange = () => guard(async () => { must(await sb.from('groups').update({ color: i.value }).eq('id', i.dataset.gcolor)); await again(); }));
-  box.querySelectorAll('[data-gname]').forEach(i => i.onchange = () => guard(async () => { const name = i.value.trim(); if (!name) return;
-    must(await sb.from('groups').update({ name }).eq('id', i.dataset.gname)); await again(); }));
-  const saveOrder = async (ids) => { for (const [i, gid] of ids.entries()) must(await sb.from('groups').update({ position: i + 1 }).eq('id', gid)); await again(); };
-  const order = groups.map(g => g.id);
-  box.querySelectorAll('[data-gmove]').forEach(b => b.onclick = () => guard(async () => {
-    const [gid, d] = b.dataset.gmove.split('|'), i = order.indexOf(gid), j = i + +d; [order[i], order[j]] = [order[j], order[i]]; await saveOrder(order); }));
-  let dragId = null;
-  box.querySelectorAll('[data-gpos]').forEach(row => {
-    row.ondragstart = (e) => { dragId = row.dataset.gpos; e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); };
-    row.ondragend = () => row.classList.remove('dragging');
-    row.ondragover = (e) => { e.preventDefault(); row.classList.add('drop'); };
-    row.ondragleave = () => row.classList.remove('drop');
-    row.ondrop = (e) => { e.preventDefault(); row.classList.remove('drop'); const to = row.dataset.gpos; if (!dragId || dragId === to) return;
-      order.splice(order.indexOf(dragId), 1); order.splice(order.indexOf(to), 0, dragId); guard(() => saveOrder(order)); };
-  });
-  box.querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => guard(async () => {
-    const g = groups.find(x => x.id === b.dataset.gdel);
-    if (!confirm(`Delete the role "${g.name}"? Its members keep their accounts, but its group-only announcements, files and channels are deleted too, and tasks lose it as an audience.`)) return;
-    must(await sb.from('groups').delete().eq('id', g.id)); await again(); render();
-  }));
-  document.getElementById('g-add').onclick = () => guard(async () => {
-    const name = document.getElementById('g-name').value.trim(); if (!name) return;
-    must(await sb.from('groups').insert({ name })); await again();
-  });
-  document.getElementById('i-add').onclick = () => guard(async () => {
-    const name = document.getElementById('i-name').value.trim(); if (!name) return;
-    must(await sb.from('members').insert({ name, status: 'invited' })); await again();
-  });
-  if (S.peopleRolesOpen) box.querySelector('.roles-admin').open = true;
-  box.querySelector('.roles-admin').ontoggle = (e) => { S.peopleRolesOpen = e.target.open; };
 }
 // Discord-style profile pop-out: banner in the top role colour, roles as chips; the admin adds (＋) and removes (✕) roles here.
 function profileCard(id) {
@@ -457,10 +420,16 @@ function profileCard(id) {
   dialog(`<div class="pop"><div class="pop-banner" style="background:${t ? t.color : 'var(--chip)'}"></div>
       <span class="avatar pop-av" style="background:hsl(${hue(id)} 45% 45%)">${esc(initials(p.name))}</span>
       <div class="pop-body"><h2>${esc(p.name)}</h2>${r ? `<p class="dim" style="margin:0">${esc(r.email || '')}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</p>` : ''}
+        <div id="pc-prof"></div>
         <div class="role-head" style="margin-top:14px">Roles</div>
         <div class="roles">${roles.map(x => `<span class="role-chip"><span class="dot" style="background:${x.color || '#99aab5'}"></span>${esc(x.label)}${isAdmin() ? `<button data-unrole="${x.k}" aria-label="Remove ${esc(x.label)}">✕</button>` : ''}</span>`).join('') || '<span class="dim">No roles</span>'}
           ${addable.length ? `<span class="role-add"><select id="add-role" aria-label="Add a role"><option value="">＋</option>${addable.map(x => `<option value="${x.k}">${esc(x.label)}</option>`).join('')}</select></span>` : ''}</div>
         ${isAdmin() && id !== S.user.id ? '<p style="margin-top:16px"><button class="small" id="pc-end">End access</button></p>' : ''}</div></div>`);
+  guard(async () => {   // what this person chose to show you (first/last name, nickname, pronouns, about, phone), through profile_of
+    const pr = must(await sb.rpc('profile_of', { target: id })) || {}, box = document.getElementById('pc-prof'); if (!box) return;
+    const lines = [['nickname', 'Nickname'], ['first_name', 'First name'], ['last_name', 'Last name'], ['pronouns', 'Pronouns'], ['phone', 'Phone'], ['about', 'About']].filter(([k]) => pr[k]);
+    box.innerHTML = lines.length ? lines.map(([k, l]) => `<p style="margin:6px 0"><span class="dim">${l}</span><br>${esc(pr[k])}</p>`).join('') : '';
+  });
   if (!isAdmin()) return;
   const done = async () => { document.getElementById('dlg').close(); await renderPeople(); };
   const apply = (k, on) => guard(async () => {
@@ -560,6 +529,10 @@ async function viewNews() {
     sb.from('announcement_photos').select('*').in('announcement_id', ids).order('position')]).then(rs => rs.map(must)) : [[], []];
   const urls = {};
   if (photos.length) must(await sb.storage.from('news').createSignedUrls(photos.map(p => p.path), 3600)).forEach(u => { if (u.signedUrl) urls[u.path] = u.signedUrl; });
+  // Your own seen list decides the order: posts you have not seen stay on top, then a line, then the rest (order fixed at load, so nothing jumps while you scroll)
+  const seenIds = new Set(preview() ? [] : (await sb.rpc('my_seen_ids')).data || []);
+  const isNew = (a) => !seenIds.has(a.id) && a.author_id !== S.user.id;
+  const fresh = items.filter(isNew), older = items.filter(a => !isNew(a));
   let views = [], people = [], gm = [];
   if (isAdmin() && ids.length) [views, people, gm] = await Promise.all([
     sb.from('announcement_views').select('*').in('announcement_id', ids),
@@ -602,7 +575,7 @@ async function viewNews() {
           ${targetSelect('n-to', L.groups)}</div>
         <label class="check"><input type="checkbox" id="n-email" checked> Also email it (sending starts with M4)</label>
         <div class="c-row end"><button id="n-cancel">Cancel</button><button class="primary" id="n-post">Post</button></div></div></div>` : '';
-  $view().innerHTML = composer + (items.length ? items.map(card).join('') : '<div class="fb-card"><p class="dim" style="padding:16px">No announcements yet.</p></div>');
+  $view().innerHTML = composer + (items.length ? (fresh.length ? '<div class="news-sep new">New for you</div>' + fresh.map(card).join('') : '') + '<div class="news-sep caught"><span>✓ You’re all caught up</span><small>' + (fresh.length && older.length ? 'Everything above is new to you. Below is what you’ve already seen.' : '') + '</small></div>' + older.map(card).join('') : '<div class="fb-card"><p class="dim" style="padding:16px">No announcements yet.</p></div>');
 
   if (canPost) {
     let files = [];
@@ -662,7 +635,7 @@ async function viewNews() {
       document.getElementById('dlg').close(); render();
     });
   });
-  if (!isAdmin()) watchSeen();
+  if (!preview()) watchSeen();
 }
 // A post counts as seen once at least 60% of it has been on screen for 1.5 s. Sent in small batches.
 function watchSeen() {
@@ -675,6 +648,128 @@ function watchSeen() {
     else { clearTimeout(timers.get(id)); timers.delete(id); }
   }), { threshold: 0.6 });
   $view().querySelectorAll('[data-post]').forEach(el => S.obs.observe(el));
+}
+
+
+// ---------- Settings: Discord-style pop-up (tabs on the left, controls in the middle). Admin tab = roles and invites ----------
+const VIS = [['me', 'Only me'], ['admins', 'Admins'], ['groups', 'My groups'], ['lab', 'Everyone in the lab']];
+const PFIELDS = [['first_name', 'First name', 60], ['last_name', 'Last name', 60], ['nickname', 'Nickname', 40], ['phone', 'Phone', 30], ['pronouns', 'Pronouns', 30], ['about', 'About me', 300]];
+const avatarCache = {};
+async function avatarUrl(path) {
+  if (!path) return '';
+  if (!avatarCache[path]) { const { data } = await sb.storage.from('avatars').createSignedUrl(path, 3600); avatarCache[path] = data?.signedUrl || ''; }
+  return avatarCache[path];
+}
+// shrink a profile photo to 256 px (square crop, JPEG) so a photo costs about 15 KB
+async function avatarBlob(file) {
+  const bmp = await createImageBitmap(file), k = Math.min(bmp.width, bmp.height), cv = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+  cv.getContext('2d').drawImage(bmp, (bmp.width - k) / 2, (bmp.height - k) / 2, k, k, 0, 0, 256, 256);
+  return await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.82));
+}
+function rolesHtml(groups, gone) { return `<div class="roles-admin">
+      <p class="dim small-note" style="margin:4px 0">Drag ⠿ (or ↑ ↓) to set the order: a person is listed under their highest role.</p>
+      ${groups.map((g, i) => `<div class="role-edit" draggable="true" data-gpos="${g.id}"><span class="grip" title="Drag to reorder">⠿</span><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gmove="${g.id}|-1" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="small" data-gmove="${g.id}|1" ${i < groups.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
+      <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
+      <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
+      ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</div>`; }
+function bindRoles(root, groups, again) {
+  const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await again(); };
+  root.querySelectorAll('[data-restore]').forEach(b => b.onclick = () => guard(() => setStatus(b.dataset.restore, 'active')));
+  root.querySelectorAll('[data-gcolor]').forEach(i => i.onchange = () => guard(async () => { must(await sb.from('groups').update({ color: i.value }).eq('id', i.dataset.gcolor)); await again(); }));
+  root.querySelectorAll('[data-gname]').forEach(i => i.onchange = () => guard(async () => { const name = i.value.trim(); if (!name) return;
+    must(await sb.from('groups').update({ name }).eq('id', i.dataset.gname)); await again(); }));
+  const saveOrder = async (ids) => { for (const [i, gid] of ids.entries()) must(await sb.from('groups').update({ position: i + 1 }).eq('id', gid)); await again(); };
+  const order = groups.map(g => g.id);
+  root.querySelectorAll('[data-gmove]').forEach(b => b.onclick = () => guard(async () => {
+    const [gid, d] = b.dataset.gmove.split('|'), i = order.indexOf(gid), j = i + +d; [order[i], order[j]] = [order[j], order[i]]; await saveOrder(order); }));
+  let dragId = null;
+  root.querySelectorAll('[data-gpos]').forEach(row => {
+    row.ondragstart = (e) => { dragId = row.dataset.gpos; e.dataTransfer.effectAllowed = 'move'; row.classList.add('dragging'); };
+    row.ondragend = () => row.classList.remove('dragging');
+    row.ondragover = (e) => { e.preventDefault(); row.classList.add('drop'); };
+    row.ondragleave = () => row.classList.remove('drop');
+    row.ondrop = (e) => { e.preventDefault(); row.classList.remove('drop'); const to = row.dataset.gpos; if (!dragId || dragId === to) return;
+      order.splice(order.indexOf(dragId), 1); order.splice(order.indexOf(to), 0, dragId); guard(() => saveOrder(order)); };
+  });
+  root.querySelectorAll('[data-gdel]').forEach(b => b.onclick = () => guard(async () => {
+    const g = groups.find(x => x.id === b.dataset.gdel);
+    if (!confirm(`Delete the role "${g.name}"? Its members keep their accounts, but its group-only announcements, files and channels are deleted too, and tasks lose it as an audience.`)) return;
+    must(await sb.from('groups').delete().eq('id', g.id)); await again(); render();
+  }));
+  document.getElementById('g-add').onclick = () => guard(async () => {
+    const name = document.getElementById('g-name').value.trim(); if (!name) return;
+    must(await sb.from('groups').insert({ name })); await again();
+  });
+  document.getElementById('i-add').onclick = () => guard(async () => {
+    const name = document.getElementById('i-name').value.trim(); if (!name) return;
+    must(await sb.from('members').insert({ name, status: 'invited' })); await again();
+  });
+}
+async function openSettings(tab) {
+  const admin = isAdmin() && !preview();
+  const tabs = [['profile', '👤', 'My profile'], ['appearance', '🌓', 'Appearance'], ['privacy', '🔒', 'Privacy'], ...(admin ? [['admin', '🛡️', 'Admin']] : [])];
+  tab = tabs.some(t => t[0] === tab) ? tab : 'profile';
+  dialog(`<div class="set"><nav class="set-tabs" aria-label="Settings">${tabs.map(([k, i, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav><section class="set-main" id="set-main"><p class="dim">Loading…</p></section></div>`);
+  S.setDirty = false;
+  document.querySelectorAll('[data-st]').forEach(b => b.onclick = () => { if (S.setDirty && !confirm('You have unsaved changes. Leave without saving?')) return; guard(() => openSettings(b.dataset.st)); });
+  const main = document.getElementById('set-main');
+  if (tab === 'profile') return settingsProfile(main);
+  if (tab === 'appearance') {
+    const th = themePref();
+    main.innerHTML = `<h2>Appearance</h2><p class="dim">How the portal looks on this device.</p><div class="seg">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme-set="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    main.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => { setTheme(b.dataset.themeSet); openSettings('appearance'); });
+    return;
+  }
+  if (tab === 'privacy') {
+    main.innerHTML = `<h2>Privacy</h2><p>Your profile fields are private until you choose who can see them (My profile). Your name and photo are shown to the lab, like a Discord display name.</p>
+      <p>Signed in as <b>${esc(S.user.email)}</b>.</p><p><a href="privacy.html">Read the privacy page</a></p>`;
+    return;
+  }
+  if (tab === 'admin') {
+    const [groups, roster] = await Promise.all([sb.from('groups').select('*').order('position').order('name'), sb.rpc('admin_roster')]).then(rs => rs.map(must));
+    const gone = roster.filter(r => r.status === 'removed');
+    main.innerHTML = `<h2>Admin</h2>${rolesHtml(groups, gone)}`;
+    bindRoles(main, groups, async () => { await openSettings('admin'); guard(renderPeople); });
+  }
+}
+async function settingsProfile(main) {
+  const mine = (await sb.from('member_profiles').select('*').eq('member_id', S.user.id).maybeSingle()).data || {};
+  const vis = mine.vis || {};
+  const photo = await avatarUrl(mine.photo_path);
+  main.innerHTML = `<h2>My profile</h2><p class="dim">Only the first box is required. Everything else is optional, and each line has its own “who can see this”.</p>
+    <div class="set-photo"><span class="avatar big" style="background:hsl(${hue(S.user.id)} 45% 45%)">${photo ? `<img src="${esc(photo)}" alt="">` : esc(initials(S.me.name))}</span>
+      <div><button class="small" id="s-ph">Change photo</button> ${mine.photo_path ? '<button class="small" id="s-phx">Remove</button>' : ''}<input type="file" id="s-file" accept="image/*" hidden><p class="dim small-note" style="margin:4px 0 0">Shown to the whole lab. Shrunk to 256 px.</p></div></div>
+    <label for="s-name">What should we call you? <span class="req-mark">required</span></label><input id="s-name" maxlength="80" value="${esc(S.me.name)}">
+    ${PFIELDS.map(([k, l, max]) => `<label for="s-${k}">${l}</label><div class="vis-row">${k === 'about' ? `<textarea id="s-${k}" maxlength="${max}">${esc(mine[k] || '')}</textarea>` : `<input id="s-${k}" maxlength="${max}" value="${esc(mine[k] || '')}">`}
+      <select id="v-${k}" aria-label="Who can see ${l}">${VIS.map(([v, t]) => `<option value="${v}" ${(vis[k] || 'me') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}
+    <p><button class="primary" id="s-save">Save</button></p>`;
+  const setPic = (url) => { document.querySelector('.set-photo .avatar').innerHTML = url ? `<img src="${esc(url)}" alt="">` : esc(initials(S.me.name)); };
+  main.querySelectorAll('input:not([type=file]),textarea,select').forEach(el => el.addEventListener('input', () => { S.setDirty = true; }));
+  const fileIn = document.getElementById('s-file');
+  document.getElementById('s-ph').onclick = () => fileIn.click();
+  fileIn.onchange = () => guard(async () => {
+    const f = fileIn.files[0]; if (!f) return;
+    const blob = await avatarBlob(f), key = `${S.user.id}/avatar-${Date.now()}.jpg`;
+    must(await sb.storage.from('avatars').upload(key, blob, { contentType: 'image/jpeg' }));
+    if (mine.photo_path) await sb.storage.from('avatars').remove([mine.photo_path]);
+    must(await sb.from('member_profiles').upsert({ member_id: S.user.id, photo_path: key }, { onConflict: 'member_id' }));
+    accountMenu(); guard(renderPeople); setPic(await avatarUrl(key));
+  });
+  const rm = document.getElementById('s-phx');
+  if (rm) rm.onclick = () => guard(async () => {
+    await sb.storage.from('avatars').remove([mine.photo_path]);
+    must(await sb.from('member_profiles').update({ photo_path: null }).eq('member_id', S.user.id));
+    accountMenu(); guard(renderPeople); setPic(''); rm.remove();
+  });
+  document.getElementById('s-save').onclick = () => guard(async () => {
+    const name = document.getElementById('s-name').value.trim();
+    if (!name) return alert('Please tell us what to call you (a first name or nickname is fine).');
+    must(await sb.rpc('set_my_name', { new_name: name }));
+    const row = { member_id: S.user.id, vis: {} };
+    for (const [k] of PFIELDS) { row[k] = document.getElementById('s-' + k).value.trim() || null; row.vis[k] = document.getElementById('v-' + k).value; }
+    must(await sb.from('member_profiles').upsert(row, { onConflict: 'member_id' }));
+    S.me.name = name; accountMenu(); guard(renderPeople); const sv = document.getElementById('s-save'); S.setDirty = false; sv.textContent = 'Saved ✅'; setTimeout(() => { sv.textContent = 'Save'; }, 2500);
+  });
 }
 
 // ---------- Files like Google Drive: drives (Whole lab + each group), folders, breadcrumb, search, icons, grid/list ----------
@@ -717,12 +812,25 @@ async function viewFiles() {
     crumbs = `<a href="#" data-crumb="root">Files</a> › ${D.folder ? `<a href="#" data-crumb="top">${esc(dname(D.gid))}</a>` : `<b>${esc(dname(D.gid))}</b>`}` +
       pathOf(D.folder).map((f, i, a) => ' › ' + (i === a.length - 1 ? `<b>${esc(f.name)}</b>` : `<a href="#" data-crumb="${f.id}">${esc(f.name)}</a>`)).join('');
   }
+  if (view === 'cols' && !q) {   // Finder-style column view: every folder you open adds a column to the right
+    const chain = D.gid === undefined ? [] : [null, ...pathOf(D.folder).map(f => f.id)], open = new Set(chain);
+    const colItem = (kind, x) => item(kind, x).replace('class="dv-item"', `class="dv-item col-item ${(kind === 'folder' ? open.has(x.id) : S.colFile === x.id) ? 'sel' : ''}"`).replace('<span class="dv-sub dim">', '<span class="dv-chev">' + (kind === 'folder' ? '›' : '') + '</span><span class="dv-sub dim">');
+    const cols = [`<div class="col">${drives.map(d => `<div class="dv-item drive col-item ${D.gid !== undefined && (d.gid || null) === D.gid ? 'sel' : ''}" data-drive="${d.gid || ''}" tabindex="0"><span class="dv-ic">🗂️</span><span class="dv-name">${esc(d.name)}</span><span class="dv-chev">›</span></div>`).join('')}</div>`];
+    let last = [];
+    chain.forEach((parent) => {
+      const ff = fo.filter(f => (f.group_id || null) === D.gid && (f.parent_id || null) === parent), fl = fi.filter(f => (f.group_id || null) === D.gid && (f.folder_id || null) === parent);
+      last = fl; cols.push(`<div class="col">${ff.length + fl.length ? ff.map(f => colItem('folder', f)).join('') + fl.map(f => colItem('file', f)).join('') : '<p class="dim small-note" style="padding:10px">Empty.</p>'}</div>`);
+    });
+    const pf = last.find(f => f.id === S.colFile);
+    if (pf) cols.push(`<div class="col col-prev"><div class="prev-ic">${ficon(pf.file_name)}</div><b>${esc(pf.title)}</b><p class="dim small-note">${esc(pf.file_name)}<br>${esc(L.name[pf.uploaded_by] || '')} · ${fmt(pf.created_at)}${pf.file_size ? ' · ' + kb(pf.file_size) : ''}</p><button class="primary" data-dl="${pf.id}">Open / download</button></div>`);
+    body = cols.join('');
+  }
   const inDrive = !q && D.gid !== undefined;
   $view().innerHTML = `<div class="dv-bar"><input id="dv-q" type="search" placeholder="🔍 Search files and folders" value="${esc(S.fileSearch || '')}">
-      <div class="seg dv-seg"><button data-fv="grid" class="${view === 'grid' ? 'on' : ''}" aria-label="Grid">▦</button><button data-fv="list" class="${view === 'list' ? 'on' : ''}" aria-label="List">☰</button></div>
+      <div class="seg dv-seg"><button data-fv="grid" class="${view === 'grid' ? 'on' : ''}" aria-label="Grid">▦</button><button data-fv="list" class="${view === 'list' ? 'on' : ''}" aria-label="List">☰</button><button data-fv="cols" class="${view === 'cols' ? 'on' : ''}" aria-label="Columns" title="Columns">▥</button></div>
       ${inDrive && canEdit(D.gid) ? '<button class="primary" id="dv-new">＋ New</button>' : ''}</div>
     <div class="dv-crumbs">${crumbs}</div><div class="dv ${view}">${body}</div><input type="file" id="dv-up" multiple hidden>`;
-  const go = (gid, folder) => { S.drive = { gid, folder }; S.fileSearch = ''; render(); };
+  const go = (gid, folder) => { S.drive = { gid, folder }; S.fileSearch = ''; S.colFile = null; render(); };
   const qi = document.getElementById('dv-q'); let qt;
   qi.oninput = () => { clearTimeout(qt); qt = setTimeout(() => { S.fileSearch = qi.value; render(); setTimeout(() => { const n = document.getElementById('dv-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 50); }, 300); };
   $view().querySelectorAll('[data-fv]').forEach(b => b.onclick = () => { try { localStorage.setItem('fileView', b.dataset.fv); } catch {} render(); });
@@ -731,8 +839,11 @@ async function viewFiles() {
   $view().querySelectorAll('.dv-item[data-kind]').forEach(el => el.onclick = (e) => {
     if (e.target.closest('[data-more]')) return;
     if (el.dataset.kind === 'folder') { const f = fo.find(x => x.id === el.dataset.id); go(f.group_id || null, f.id); }
+    else if (view === 'cols') { S.colFile = el.dataset.id; render(); }
     else { const f = fi.find(x => x.id === el.dataset.id); guard(() => download('library', f.file_path, f.file_name)); }
   });
+  $view().querySelectorAll('[data-dl]').forEach(b => b.onclick = () => { const f = fi.find(x => x.id === b.dataset.dl); guard(() => download('library', f.file_path, f.file_name)); });
+  const dvEl = $view().querySelector('.dv.cols'); if (dvEl) dvEl.scrollLeft = dvEl.scrollWidth;
   $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
     const [kind, id] = b.dataset.more.split('|'), x = (kind === 'folder' ? fo : fi).find(y => y.id === id), gid = x.group_id || null;
     const targets = [{ id: '', name: dname(gid) + ' (top)' }, ...fo.filter(f => (f.group_id || null) === gid && f.id !== id && !(kind === 'folder' && pathOf(f.id).some(p => p.id === id)))
