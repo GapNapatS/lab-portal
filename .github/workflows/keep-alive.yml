@@ -1,0 +1,15 @@
+# The free Supabase plan pauses a project after 7 days with no activity.
+# This pings the database every 3 days (a second pinger runs on the home server).
+name: keep-alive
+on:
+  schedule: [{ cron: '17 3 */3 * *' }]
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          KEY=$(grep -o 'anonKey: "[^"]*"' config.js 2>/dev/null | cut -d'"' -f2)
+          [ -n "$KEY" ] || KEY=$(curl -fsS https://gapnapats.github.io/lab-portal/config.js | grep -o 'anonKey: "[^"]*"' | cut -d'"' -f2)
+          curl -fsS -X POST "https://besicdfanpioxyteqlrg.supabase.co/rest/v1/rpc/ping" \
+            -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{}'

@@ -1,26 +1,13 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Lab Portal</title>
-<style>body{font-family:system-ui,sans-serif;max-width:560px;margin:12vh auto;padding:0 16px;color:#1d2430;line-height:1.5}
-button{font:inherit;padding:10px 18px;border-radius:8px;border:1px solid #c8ccd3;background:#fff;cursor:pointer}
-.ok{color:#137333}.dl{color:#5e6878;font-size:.9rem}</style></head>
-<body><h1>Lab Portal</h1>
-<div id="out"><p class="dl">Loading…</p></div>
-<p class="dl"><a href="privacy.html">Privacy</a></p>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>Lab Portal</h1><span class="who" id="who"></span><span id="out-btn"></span></header>
+<main id="app"><p class="dim">Loading…</p></main>
+<footer><a href="privacy.html">Privacy</a></footer>
+<dialog id="dlg"><div id="dlg-body"></div><p><button id="dlg-close">Close</button></p></dialog>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
-<script>
-const sb = supabase.createClient(LAB.url, LAB.anonKey);
-const out = document.getElementById('out');
-function signedOut(){
-  out.innerHTML = '<p>Sign in to see your lab tasks.</p>'+
-    '<p><button id="chula">Sign in with your Chula account</button></p>'+
-    '<p><button id="gmail">Sign in with Google (personal Gmail)</button></p>';
-  const back = location.origin + location.pathname;
-  // hd=chula.ac.th sends Google straight to Chula's own login page (tested 2026-12-02: one email entry, on Chula's page)
-  document.getElementById('chula').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { hd: 'chula.ac.th' } } });
-  document.getElementById('gmail').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { prompt: 'select_account' } } }); }
-function signedIn(u){ out.innerHTML = '<p class="ok">✅ Signed in as <b>'+u.email+'</b></p><p class="dl">Sign-in test page. The real portal comes next.</p><button id="bye">Sign out</button>';
-  document.getElementById('bye').onclick = async () => { await sb.auth.signOut(); signedOut(); }; }
-sb.auth.getSession().then(({ data }) => data.session ? signedIn(data.session.user) : signedOut());
-sb.auth.onAuthStateChange((_e, s) => { if (s) signedIn(s.user); });
-</script></body></html>
+<script src="app.js"></script>
+</body></html>
