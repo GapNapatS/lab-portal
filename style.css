@@ -252,3 +252,15 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
   .bar .create{width:40px;height:34px;font-size:1.3rem;margin:0 6px}
   .people{height:calc(100vh - 57px)}
 }
+/* Gap 2 Dec: destructive buttons are red */
+#dv-del,[data-gdel],#p-del,#inv-del,#pc-end,.p-del,[data-reject],[data-del-news],[data-del-file],.danger{color:var(--miss)!important;border-color:var(--miss)!important}
+#dv-del:hover,[data-gdel]:hover,#pc-end:hover,#inv-del:hover,.p-del:hover{background:var(--miss)!important;color:#fff!important}
+/* Gap 2 Dec: People panel stays still while the page scrolls (own scroll inside) */
+@media (min-width:721px){
+  .people{position:fixed;top:57px;right:0;bottom:0;height:auto!important;width:260px;z-index:3}
+  body:has(#people:not([hidden])) .shell main{margin-right:260px}
+  .shell main{margin-left:auto}
+  /* tabs on top: icons only (label on hover) */
+  .bar button{font-size:0;padding:8px 12px;gap:0}
+  .bar button .ic{font-size:1.25rem}
+}

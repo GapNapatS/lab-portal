@@ -127,7 +127,7 @@ function render() {
   const bar = document.getElementById('bar'); bar.hidden = false;
   bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
     ? (canCreate() ? '<button class="create" id="create" aria-label="Create" title="Create">＋</button>' : '')
-    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>`).join('');
+    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" title="${l}" aria-label="${l}"><span class="ic">${ic}</span>${l}</button>`).join('');
   bar.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.compose = null; render(); scrollTo(0, 0); });
   if (canCreate()) document.getElementById('create').onclick = createChooser;
   $app.innerHTML = (preview() ? `<div class="preview-banner"><b>👀 Student view: what ${esc(S.viewAs.label)} sees. Nothing is saved.</b><button class="small" id="pv-exit">Exit</button></div>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
