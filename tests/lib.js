@@ -39,6 +39,9 @@ async function withTx(fn) {
     const done = new Set((await c.query('select version from supabase_migrations.schema_migrations')).rows.map(r => r.version));
     for (const f of fs.readdirSync(MIG).filter(f => f.endsWith('.sql')).sort())
       if (!done.has(f.split('_')[0])) await c.query(fs.readFileSync(path.join(MIG, f), 'utf8'));
+    // live content (e.g. Gap's own test post and channel) must not change test counts: hide it inside this
+    // transaction only; the rollback below puts every live row back untouched
+    await c.query('delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks');
     await fixture(c);
     await fn(helpers(c));
   } finally { try { await c.query('rollback'); } finally { await c.end(); } }

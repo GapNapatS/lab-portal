@@ -1,6 +1,9 @@
 :root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--dim:#5e6878;--line:#dde1e7;--accent:#2a5bd7;--ok:#137333;--late:#b35c00;--miss:#b3261e;--wait:#5e6878;--chip:#eef1f6}
-@media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d2128;--ink:#e6e9ee;--dim:#9aa3b2;--line:#2e343e;--accent:#7aa2ff;--ok:#6dd58c;--late:#f0a35b;--miss:#ff8a80;--wait:#9aa3b2;--chip:#272c35}}
+:root{color-scheme:light dark}:root[data-theme=light]{color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#14171c;--card:#1d2128;--ink:#e6e9ee;--dim:#9aa3b2;--line:#2e343e;--accent:#7aa2ff;--ok:#6dd58c;--late:#f0a35b;--miss:#ff8a80;--wait:#9aa3b2;--chip:#272c35}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#14171c;--card:#1d2128;--ink:#e6e9ee;--dim:#9aa3b2;--line:#2e343e;--accent:#7aa2ff;--ok:#6dd58c;--late:#f0a35b;--miss:#ff8a80;--wait:#9aa3b2;--chip:#272c35}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 header{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
 header h1{font-size:1.1rem;margin:0;flex:1}
@@ -142,3 +145,63 @@ body.app{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
 }
 @media (max-width:720px){header .who{display:none}header h1{white-space:nowrap}}
 .row button.small{white-space:nowrap}
+
+/* M3c account menu (drop-down card, Sign out last) + student view banner */
+.acct-wrap{position:relative}
+.acct-btn{display:flex;align-items:center;gap:8px;border:0;background:none;padding:2px 4px 2px 2px;border-radius:999px;color:var(--ink);max-width:46vw}
+.acct-btn .avatar{position:static;width:34px;height:34px;font-size:.75rem;flex:0 0 auto}
+.acct-btn .nm{font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-menu{position:absolute;right:0;top:calc(100% + 8px);width:min(320px,92vw);background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.22);padding:10px;z-index:9}
+.acct-card{display:flex;gap:12px;align-items:center;padding:8px;background:var(--bg);border-radius:12px;margin-bottom:8px}
+.acct-card .avatar{position:static;width:44px;height:44px;flex:0 0 auto}
+.acct-card b{display:block}.acct-card span{font-size:.82rem;color:var(--dim);word-break:break-all}
+.menu-item{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;text-align:left;padding:10px;border-radius:10px;color:var(--ink);font-size:.95rem;text-decoration:none}
+.menu-item:hover{background:var(--chip)}.menu-item .mi{width:22px;text-align:center}
+.menu-sub{padding:2px 10px 8px 44px}
+.menu-sub .seg{margin:0}.menu-sub select{margin-top:4px}
+.menu-sep{height:1px;background:var(--line);margin:6px 4px}
+.preview-banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;background:#5865f2;color:#fff;border-radius:10px;padding:8px 12px;margin-bottom:14px;font-size:.9rem}
+.preview-banner b{flex:1}.preview-banner button{background:#fff;color:#222;border:0}
+@media (max-width:720px){.acct-btn .nm{display:none}}
+/* M3c News: Facebook-style feed */
+.fb-card{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:0 auto 14px;max-width:640px;overflow:hidden}
+.fb-head{display:flex;align-items:center;gap:10px;padding:12px 14px 0}
+.fb-head .avatar,.fb-compose .avatar{position:static;width:40px;height:40px;flex:0 0 auto}
+.fb-who{flex:1;min-width:0;line-height:1.25}.fb-who b{display:block}.fb-who .dim{font-size:.8rem}
+.fb-more{border:0;background:none;font-size:1.3rem;padding:2px 10px;color:var(--dim);border-radius:999px}
+.fb-more:hover{background:var(--chip)}
+.fb-body{padding:8px 14px 10px}.fb-body h2{font-size:1.05rem;margin:0 0 4px}
+.fb-text{white-space:pre-wrap;word-break:break-word}
+.fb-count{padding:0 14px 8px;font-size:.85rem}
+.fb-actions{display:flex;border-top:1px solid var(--line);margin:0 14px;padding:4px 0}
+.fb-actions .read-btn{flex:1;border:0;background:none;border-radius:8px;padding:8px;font-weight:600;color:var(--dim)}
+.fb-actions .read-btn:hover{background:var(--chip)}
+.fb-actions .read-btn.on{color:var(--miss);background:none}
+.fb-card details.seen{margin:0;padding:8px 14px 12px;border-top:1px solid var(--line)}
+.fb-card .signoff{margin-top:8px}
+.composer-card{padding:12px 14px}
+.fb-compose{display:flex;gap:10px;align-items:center}
+.pill{flex:1;text-align:left;border-radius:999px;background:var(--chip);border:0;padding:10px 16px;color:var(--dim);font-size:1rem}
+.pill:hover{filter:brightness(.97)}
+.pill-icon{border:0;background:none;font-size:1.4rem;padding:4px 8px;border-radius:999px}
+#c-form{margin-top:10px;display:grid;gap:8px}
+#c-form #n-title{font-weight:600}
+.c-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.c-row select{flex:1 1 160px;width:auto}
+.c-row.end{justify-content:flex-end}
+.attach-btn{margin:0;display:inline-flex;gap:6px;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;color:var(--ink);cursor:pointer;font-size:.95rem}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap}.thumbs:empty{display:none}
+.thumb{position:relative;width:72px;height:72px}.thumb img{width:100%;height:100%;object-fit:cover;border-radius:8px}
+.thumb button{position:absolute;top:2px;right:2px;padding:0 6px;font-size:.75rem;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;border:0}
+.pg{display:grid;gap:2px;background:var(--line)}
+.pg-cell{border:0;padding:0;background:var(--chip);position:relative;overflow:hidden;cursor:zoom-in;border-radius:0;display:block}
+.pg-cell img{width:100%;height:100%;object-fit:cover;display:block}
+.pg-1 .pg-cell{aspect-ratio:auto;max-height:520px}.pg-1 .pg-cell img{max-height:520px;object-fit:contain;background:var(--chip)}
+.pg-2{grid-template-columns:1fr 1fr}.pg-2 .pg-cell{aspect-ratio:1}
+.pg-3{grid-template-columns:1fr 1fr}.pg-3 .pg-cell{aspect-ratio:1}.pg-3 .pg-cell:first-child{grid-column:1/3;aspect-ratio:2/1}
+.pg-4{grid-template-columns:1fr 1fr}.pg-4 .pg-cell{aspect-ratio:1}
+.pg-5{grid-template-columns:repeat(6,1fr)}.pg-5 .pg-cell{grid-column:span 2;aspect-ratio:1}.pg-5 .pg-cell:nth-child(-n+2){grid-column:span 3}
+.pg-more{position:absolute;inset:0;background:rgba(0,0,0,.5);color:#fff;font-size:1.8rem;font-weight:700;display:flex;align-items:center;justify-content:center}
+.lb img{max-width:100%;max-height:70vh;display:block;margin:0 auto;border-radius:8px}
+.lb-nav{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:8px}
+/* collapsed upload (Files) */
+.slim-add{display:flex;justify-content:flex-end;margin-bottom:12px}

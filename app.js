@@ -1,6 +1,12 @@
 // Lab Portal front end. All access rules are enforced by the database (row-level security);
 // this file only decides what to show. Times are shown and typed in Bangkok time.
 const sb = supabase.createClient(LAB.url, LAB.anonKey);
+// Student view is read-only: every write is stopped here, before it reaches the database.
+const RO = 'Student view: nothing is saved. Exit it (account menu) to make changes.';
+{ const from = sb.from.bind(sb), rpc = sb.rpc.bind(sb), stFrom = sb.storage.from.bind(sb.storage);
+  sb.from = (t) => { const q = from(t); if (S.viewAs) for (const m of ['insert', 'update', 'upsert', 'delete']) q[m] = () => { throw new Error(RO); }; return q; };
+  sb.rpc = (fn, args) => (S.viewAs && /^mark_/.test(fn)) ? Promise.resolve({ data: null, error: null }) : rpc(fn, args);
+  sb.storage.from = (b) => { const s = stFrom(b); if (S.viewAs) s.upload = async () => { throw new Error(RO); }; return s; }; }
 const $app = document.getElementById('app');
 const MAX = 20 * 1024 * 1024;
 const S = { user: null, me: null, leadOf: [], tab: 'tasks' };
@@ -13,8 +19,12 @@ const toLocalInput = (t) => new Date(new Date(t).getTime() + 7 * 3600e3).toISOSt
 const fromLocalInput = (v) => new Date(v + ':00+07:00').toISOString();
 const ICON = { 'on-time': '✅', late: '🟧', missing: '❌', pending: '⏳', 'not-assigned': '—' };
 const LABEL = { 'on-time': 'on time', late: 'late', missing: 'missing', pending: 'not yet due', 'not-assigned': 'not assigned' };
-const isAdmin = () => S.me && S.me.role === 'admin';
-const isLead = () => S.leadOf.length > 0;
+// "View as student" (admin): the screens act as a member of the chosen group; nothing can be saved.
+const preview = () => !!S.viewAs;
+const isAdmin = () => !preview() && S.me && S.me.role === 'admin';
+const isLead = () => !preview() && S.leadOf.length > 0;
+const myGroupIds = (gm) => preview() ? S.viewAs.groups : gm.filter(r => r.member_id === S.user.id).map(r => r.group_id);
+const seesGroup = (gid) => !gid || !preview() || S.viewAs.groups.includes(gid);
 function must({ data, error }) { if (error) throw error; return data; }
 function flash(msg, err) { const d = document.createElement('div'); d.className = 'msg' + (err ? ' err' : ''); d.textContent = msg; $app.prepend(d); setTimeout(() => d.remove(), 6000); }
 async function guard(fn) { try { await fn(); } catch (e) { console.error(e); flash(e.message || String(e), true); } }
@@ -23,7 +33,7 @@ document.getElementById('dlg-close').onclick = () => document.getElementById('dl
 
 // ---------- sign-in ----------
 function signedOut() {
-  document.getElementById('who').textContent = ''; document.getElementById('out-btn').innerHTML = ''; document.getElementById('people-btn').innerHTML = '';
+  document.getElementById('acct').innerHTML = ''; document.getElementById('people-btn').innerHTML = '';
   document.getElementById('bar').hidden = document.getElementById('people').hidden = document.getElementById('scrim').hidden = true; document.body.classList.remove('app');
   $app.innerHTML = `<div class="center"><h2>Sign in to see your lab tasks</h2>
     <button class="primary" id="chula">Sign in with your Chula account</button>
@@ -37,18 +47,57 @@ function signedOut() {
 
 async function start(user) {
   S.user = user;
-  document.getElementById('who').textContent = user.email;
-  document.getElementById('out-btn').innerHTML = '<button class="small" id="bye">Sign out</button>';
-  document.getElementById('bye').onclick = async () => { await sb.auth.signOut(); S.user = S.me = null; signedOut(); };
+  accountMenu();
   const rows = must(await sb.from('members').select('id,email,name,role,status').eq('id', user.id));
   S.me = rows[0] || null;
   if (!S.me) return joinForm();
   if (S.me.status === 'pending') return info('Your request to join is waiting for Gap to approve it. You will see your tasks here once approved.');
   if (S.me.status === 'removed') return info('Your access to the lab portal has ended. If this is a mistake, ask Gap.');
   S.leadOf = must(await sb.from('group_members').select('group_id').eq('member_id', user.id).eq('is_lead', true)).map(r => r.group_id);
+  accountMenu();
   initPeople();
   render();
 }
+// ---------- account menu (drop-down card under the avatar; Sign out is always last) ----------
+function themePref() { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } }
+function setTheme(t) {
+  try { t === 'system' ? localStorage.removeItem('theme') : localStorage.setItem('theme', t); } catch {}
+  if (t === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+}
+function accountMenu() {
+  const name = S.me?.name || S.user.user_metadata?.full_name || S.user.email;
+  const av = `<span class="avatar" style="background:hsl(${hue(S.user.id)} 45% 45%)">${esc(initials(name))}</span>`;
+  const box = document.getElementById('acct');
+  box.innerHTML = `<button class="acct-btn" id="acct-btn" aria-haspopup="true" aria-expanded="false" title="${esc(S.user.email)}">${av}<span class="nm">${esc(name)}</span></button><div class="acct-menu" id="acct-menu" hidden></div>`;
+  const menu = document.getElementById('acct-menu'), btn = document.getElementById('acct-btn');
+  const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  const fill = async () => {
+    const admin = S.me && S.me.role === 'admin' && S.me.status === 'active';
+    const groups = admin ? must(await sb.from('groups').select('id,name').order('name')) : [];
+    const th = themePref();
+    menu.innerHTML = `<div class="acct-card">${av}<div><b>${esc(name)}</b><span>${esc(S.user.email)}</span></div></div>
+      ${admin ? (preview() ? `<button class="menu-item" id="mv-exit"><span class="mi">🛡️</span>Back to admin view</button>`
+        : `<div class="menu-item" style="cursor:default"><span class="mi">👀</span>View as student</div>
+           <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
+      <div class="menu-item" style="cursor:default"><span class="mi">🌓</span>Appearance</div>
+      <div class="menu-sub"><div class="seg">${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button data-theme-set="${k}" class="${th === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
+      <div class="menu-sep"></div>
+      <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
+    menu.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => { setTheme(b.dataset.themeSet); fill(); });
+    const as = document.getElementById('mv-as');
+    if (as) as.onchange = () => { if (!as.value) return; const g = groups.find(x => x.id === as.value);
+      S.viewAs = { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
+      S.tab = 'tasks'; close(); initPeople(); render(); };
+    const ex = document.getElementById('mv-exit'); if (ex) ex.onclick = () => { S.viewAs = null; close(); initPeople(); render(); };
+    document.getElementById('bye').onclick = async () => { await sb.auth.signOut(); S.user = S.me = null; S.viewAs = null; close(); signedOut(); };
+  };
+  btn.onclick = (e) => { e.stopPropagation(); if (!menu.hidden) return close(); menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); guard(fill); };
+  menu.onclick = (e) => e.stopPropagation();
+  document.addEventListener('click', close);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+}
+
 function info(text) { $app.innerHTML = `<div class="card center"><p>${esc(text)}</p></div>`; }
 
 function joinForm() {
@@ -81,7 +130,8 @@ function render() {
     : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>`).join('');
   bar.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.compose = null; render(); scrollTo(0, 0); });
   if (canCreate()) document.getElementById('create').onclick = createChooser;
-  $app.innerHTML = '<div id="view"><p class="dim">Loading…</p></div>';
+  $app.innerHTML = (preview() ? `<div class="preview-banner"><b>👀 Student view: what ${esc(S.viewAs.label)} sees. Nothing is saved.</b><button class="small" id="pv-exit">Exit</button></div>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
+  if (preview()) document.getElementById('pv-exit').onclick = () => { S.viewAs = null; initPeople(); render(); };
   guard(({ tasks: viewTasks, news: viewNews, files: viewFiles, chat: viewChat })[S.tab]);
 }
 const $view = () => document.getElementById('view');
@@ -124,13 +174,13 @@ async function loadTasks() {
   return { tasks, parts, tg, tm, gm };
 }
 function assignedToMe(t, d) {
-  const myGroups = d.gm.filter(r => r.member_id === S.user.id).map(r => r.group_id);
+  const myGroups = myGroupIds(d.gm);
   return t.assign_all || d.tm.some(r => r.task_id === t.id && r.member_id === S.user.id) || d.tg.some(r => r.task_id === t.id && myGroups.includes(r.group_id));
 }
 
 async function viewMine(box = $view()) {
   const d = await loadTasks();
-  const mine = d.tasks.filter(t => t.status !== 'draft' && assignedToMe(t, d));
+  const mine = d.tasks.filter(t => t.status !== 'draft' && assignedToMe(t, d)); S.gmAll = d.gm;
   const subs = must(await sb.from('submissions').select('*').order('submitted_at', { ascending: false }));
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
   if (!mine.length) { box.innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
@@ -149,7 +199,8 @@ function partBlock(t, p, subs, names) {
   const mineSubs = subs.filter(s => s.part_id === p.id && s.member_id === S.user.id);
   const latest = mineSubs[0];
   const st = latest ? (new Date(latest.submitted_at) > new Date(p.deadline) ? 'late' : 'on-time') : (Date.now() > new Date(p.deadline) ? 'missing' : 'pending');
-  const others = t.mode === 'group' ? subs.filter(s => s.part_id === p.id && s.member_id !== S.user.id) : [];
+  const mates = preview() ? new Set(S.gmAll.filter(r => S.viewAs.groups.includes(r.group_id)).map(r => r.member_id)) : null;
+  const others = t.mode === 'group' ? subs.filter(s => s.part_id === p.id && s.member_id !== S.user.id && (!mates || mates.has(s.member_id))) : [];
   const can = t.status === 'open';
   return `<div class="part"><div class="part-head"><b>${esc(p.title)}</b>
       <span class="dim">due ${fmt(p.deadline)} · <span class="s-${st}">${ICON[st]} ${latest ? 'submitted ' + LABEL[st] : LABEL[st]}</span></span></div>
@@ -314,16 +365,17 @@ async function renderPeople() {
   const box = document.getElementById('people');
   const [groups, gm, names] = await Promise.all([sb.from('groups').select('*').order('name'), sb.from('group_members').select('*'), sb.rpc('member_names')]).then(rs => rs.map(must));
   const roster = isAdmin() ? must(await sb.rpc('admin_roster')) : [];
-  const P = S.people = { groups, gm, roster };
-  const active = isAdmin() ? roster.filter(r => r.status === 'active') : names.map(n => ({ ...n, role: n.id === S.user.id ? S.me.role : 'member' }));
+  const gmSeen = preview() ? gm.filter(r => S.viewAs.groups.includes(r.group_id)) : gm;
+  const P = S.people = { groups, gm: gmSeen, roster };
+  const active = isAdmin() ? roster.filter(r => r.status === 'active') : names.map(n => ({ ...n, role: n.id === S.user.id && !preview() ? S.me.role : 'member' }));
   const pending = roster.filter(r => r.status === 'pending'), gone = roster.filter(r => r.status === 'removed');
   const placed = new Set(), sections = [];
   const admins = active.filter(p => p.role === 'admin'); admins.forEach(p => placed.add(p.id));
   if (admins.length) sections.push(['Admin', admins]);
-  groups.forEach(g => { const list = active.filter(p => !placed.has(p.id) && gm.some(x => x.group_id === g.id && x.member_id === p.id));
+  groups.forEach(g => { const list = active.filter(p => !placed.has(p.id) && P.gm.some(x => x.group_id === g.id && x.member_id === p.id));
     list.forEach(p => placed.add(p.id)); if (list.length) sections.push([g.name, list]); });
   const rest = active.filter(p => !placed.has(p.id)); if (rest.length) sections.push([isAdmin() ? 'No group' : 'Members', rest]);
-  const leadTag = (p) => gm.some(x => x.member_id === p.id && x.is_lead) ? '<span class="tag">lead</span>' : '';
+  const leadTag = (p) => P.gm.some(x => x.member_id === p.id && x.is_lead) ? '<span class="tag">lead</span>' : '';
   const groupSel = (mid) => `<select class="approve-g" data-m="${mid}"><option value="">group…</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>`;
   box.innerHTML = `<div class="people-head"><span>People — ${active.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
     ${pending.length ? `<div class="role-head">Join requests — ${pending.length}</div>${pending.map(r => `<div class="req"><b>${esc(r.name)}</b><br><span class="dim">${esc(r.email)}</span>
@@ -387,13 +439,45 @@ async function download(bucket, path, name) {
   location.href = u.signedUrl;
 }
 
-// ---------- News (Facebook-style: newest first, Read button; admin alone sees who has seen each post) ----------
+/// ---------- News (Facebook-style feed: slim composer, photo grid, card with action row; admin alone sees who has seen each post) ----------
 const SIGN_OFF = 'Written by AI, approved by Aj Gap.';
+const firstName = () => (S.me?.name || '').split(/\s+/)[0] || 'there';
+// Shrink photos before upload (long side 1600 px, JPEG) so the free 1 GB lasts; GIFs and small files go as they are.
+async function shrink(file) {
+  if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type) || file.size < 400e3) return { blob: file, ext: safeExt(file.name) || '.jpg' };
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const cv = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
+    return blob && blob.size < file.size ? { blob, ext: '.jpg', w: cv.width, h: cv.height } : { blob: file, ext: safeExt(file.name) };
+  } catch { return { blob: file, ext: safeExt(file.name) }; }
+}
+const photoGrid = (ps, urls) => {
+  if (!ps.length) return '';
+  const n = ps.length, show = ps.slice(0, 5);
+  return `<div class="pg pg-${Math.min(n, 5)}">${show.map((p, i) => `<button class="pg-cell" data-photo="${p.announcement_id}|${i}" aria-label="Open photo ${i + 1} of ${n}">
+    <img src="${esc(urls[p.path] || '')}" alt="" loading="lazy">${i === 4 && n > 5 ? `<span class="pg-more">+${n - 5}</span>` : ''}</button>`).join('')}</div>`;
+};
+function lightbox(list, urls, start) {
+  let i = start;
+  const show = () => {
+    dialog(`<div class="lb"><img src="${esc(urls[list[i].path] || '')}" alt="Photo ${i + 1} of ${list.length}">
+      ${list.length > 1 ? `<div class="lb-nav"><button id="lb-prev" aria-label="Previous">‹</button><span class="dim">${i + 1} / ${list.length}</span><button id="lb-next" aria-label="Next">›</button></div>` : ''}</div>`);
+    const go = (d) => { i = (i + d + list.length) % list.length; show(); };
+    if (list.length > 1) { document.getElementById('lb-prev').onclick = () => go(-1); document.getElementById('lb-next').onclick = () => go(1); }
+  };
+  show();
+}
+
 async function viewNews() {
   const L = await lookups();
-  const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100));
+  const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100)).filter(a => seesGroup(a.group_id));
   const ids = items.map(a => a.id);
-  const reads = ids.length ? must(await sb.from('announcement_reads').select('*').in('announcement_id', ids)) : [];
+  const [reads, photos] = ids.length ? await Promise.all([sb.from('announcement_reads').select('*').in('announcement_id', ids),
+    sb.from('announcement_photos').select('*').in('announcement_id', ids).order('position')]).then(rs => rs.map(must)) : [[], []];
+  const urls = {};
+  if (photos.length) must(await sb.storage.from('news').createSignedUrls(photos.map(p => p.path), 3600)).forEach(u => { if (u.signedUrl) urls[u.path] = u.signedUrl; });
   let views = [], people = [], gm = [];
   if (isAdmin() && ids.length) [views, people, gm] = await Promise.all([
     sb.from('announcement_views').select('*').in('announcement_id', ids),
@@ -402,49 +486,101 @@ async function viewNews() {
   ]).then(rs => rs.map(must));
   const canPost = isAdmin() || isLead();
   const short = (t) => new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const ago = (t) => { const m = (Date.now() - new Date(t)) / 60e3; return m < 1 ? 'just now' : m < 60 ? Math.floor(m) + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : m < 10080 ? Math.floor(m / 1440) + ' d' : short(t); };
+  const av = (id, name) => `<span class="avatar" style="background:hsl(${hue(id)} 45% 45%)">${esc(initials(name))}</span>`;
   const seenBlock = (a) => {   // admin only; members are never shown this
     const audience = a.group_id ? people.filter(p => gm.some(g => g.group_id === a.group_id && g.member_id === p.id)) : people;
     const v = views.filter(x => x.announcement_id === a.id);
     const seen = audience.filter(p => v.some(x => x.member_id === p.id)), not = audience.filter(p => !seen.includes(p));
-    return `<details class="seen"><summary>Seen by ${seen.length} of ${audience.length}</summary>
+    return `<details class="seen"><summary>👁 Seen by ${seen.length} of ${audience.length} <span class="dim">(only you see this)</span></summary>
       ${seen.length ? `<p>Seen: ${seen.map(p => `${esc(p.name)} <span class="dim">(${short(v.find(x => x.member_id === p.id).first_seen_at)})</span>`).join(', ')}</p>` : ''}
       ${not.length ? `<p class="dim">Not seen yet: ${not.map(p => esc(p.name)).join(', ')}</p>` : ''}</details>`;
   };
   const card = (a) => {
     const r = reads.filter(x => x.announcement_id === a.id), mine = r.some(x => x.member_id === S.user.id);
-    return `<div class="card post" data-post="${a.id}"><h2>${esc(a.title)}</h2>
-      <p class="dim">${scopeChip(a.group_id, L)}${esc(L.name[a.author_id] || '')} · ${fmt(a.created_at)}</p>
-      ${a.body ? `<pre class="text">${esc(a.body)}</pre>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}
-      <div class="post-bar">${isAdmin() ? '' : `<button class="read-btn ${mine ? 'on' : ''}" data-read="${a.id}">${mine ? "✓ I've read this" : "I've read this"}</button>`}
-        ${r.length ? `<span class="dim">Read by ${r.map(x => esc(L.name[x.member_id] || '?')).join(', ')}</span>` : ''}
-        ${isAdmin() || a.author_id === S.user.id ? `<button class="small" data-del-news="${a.id}">Delete</button>` : ''}</div>
-      ${isAdmin() ? seenBlock(a) : ''}</div>`;
+    const name = L.name[a.author_id] || 'Former member', own = !preview() && a.author_id === S.user.id;
+    return `<article class="fb-card" data-post="${a.id}">
+      <div class="fb-head">${av(a.author_id || '', name)}<div class="fb-who"><b>${esc(name)}</b>
+        <span class="dim" title="${esc(fmt(a.created_at))}">${ago(a.created_at)}${a.edited_at ? ' · edited' : ''} · ${a.group_id ? '👥 ' + esc(L.gname[a.group_id] || 'group') : '🌐 Whole lab'}</span></div>
+        ${own || isAdmin() ? `<button class="fb-more" data-more="${a.id}" aria-label="Post options">⋯</button>` : ''}</div>
+      <div class="fb-body"><h2>${esc(a.title)}</h2>${a.body ? `<div class="fb-text">${esc(a.body)}</div>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}</div>
+      ${photoGrid(photos.filter(p => p.announcement_id === a.id), urls)}
+      ${r.length ? `<div class="fb-count dim">✓ Read by ${r.map(x => esc(L.name[x.member_id] || '?')).join(', ')}</div>` : ''}
+      ${isAdmin() ? '' : `<div class="fb-actions"><button class="read-btn ${mine ? 'on' : ''}" data-read="${a.id}">${mine ? "✓ I've read this" : "I've read this"}</button></div>`}
+      ${isAdmin() ? seenBlock(a) : ''}</article>`;
   };
-  $view().innerHTML = (canPost ? `<div class="card"><h2>Post an announcement</h2>
-      <label>Title</label><input id="n-title" maxlength="120"><label>Message</label><textarea id="n-body"></textarea>
-      <label>For</label>${targetSelect('n-to', L.groups)}
-      <label class="check"><input type="checkbox" id="n-email" checked> Also email it to everyone it's for (sending starts with M4)</label>
-      <p><button class="primary" id="n-post">Post</button></p></div>` : '') +
-    (items.length ? items.map(card).join('') : '<div class="card"><p class="dim">No announcements yet.</p></div>');
-  if (canPost) document.getElementById('n-post').onclick = () => guard(async () => {
-    const title = document.getElementById('n-title').value.trim(); if (!title) throw new Error('Give it a title.');
-    must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(),
-      group_id: document.getElementById('n-to').value || null, email_on_post: document.getElementById('n-email').checked }));
-    flash('Posted ✅'); render();
-  });
+  const composer = canPost ? `<div class="fb-card composer-card" id="composer">
+      <div class="fb-compose">${av(S.user.id, S.me.name)}<button class="pill" id="c-open">Got news for the lab, ${esc(firstName())}?</button>
+        <button class="pill-icon" id="c-photo" title="Add photos" aria-label="Post with photos">🖼️</button></div>
+      <div id="c-form" hidden>
+        <input id="n-title" maxlength="120" placeholder="Headline">
+        <textarea id="n-body" placeholder="Say more (optional)"></textarea>
+        <div id="n-thumbs" class="thumbs"></div>
+        <div class="c-row"><label class="attach-btn">🖼️ Photos<input type="file" id="n-photos" accept="image/*" multiple hidden></label>
+          ${targetSelect('n-to', L.groups)}</div>
+        <label class="check"><input type="checkbox" id="n-email" checked> Also email it (sending starts with M4)</label>
+        <div class="c-row end"><button id="n-cancel">Cancel</button><button class="primary" id="n-post">Post</button></div></div></div>` : '';
+  $view().innerHTML = composer + (items.length ? items.map(card).join('') : '<div class="fb-card"><p class="dim" style="padding:16px">No announcements yet.</p></div>');
+
+  if (canPost) {
+    let files = [];
+    const form = document.getElementById('c-form'), pick = document.getElementById('n-photos');
+    const open = (withPhotos) => { form.hidden = false; document.getElementById('c-open').hidden = true; document.getElementById('c-photo').hidden = true;
+      document.getElementById('n-title').focus(); if (withPhotos) pick.click(); };
+    document.getElementById('c-open').onclick = () => open(false);
+    document.getElementById('c-photo').onclick = () => open(true);
+    const thumbs = () => { document.getElementById('n-thumbs').innerHTML = files.map((f, i) => `<span class="thumb"><img src="${URL.createObjectURL(f)}" alt=""><button data-unpick="${i}" aria-label="Remove photo">✕</button></span>`).join('');
+      document.querySelectorAll('[data-unpick]').forEach(b => b.onclick = () => { files.splice(+b.dataset.unpick, 1); thumbs(); }); };
+    pick.onchange = () => { files = files.concat([...pick.files].filter(f => f.type.startsWith('image/'))).slice(0, 20); pick.value = ''; thumbs(); };
+    document.getElementById('n-cancel').onclick = () => render();
+    document.getElementById('n-post').onclick = () => guard(async () => {
+      const title = document.getElementById('n-title').value.trim(); if (!title) throw new Error('Give it a headline.');
+      const btn = document.getElementById('n-post'); btn.disabled = true; btn.textContent = files.length ? 'Uploading…' : 'Posting…';
+      try {
+        const a = must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(),
+          group_id: document.getElementById('n-to').value || null, email_on_post: document.getElementById('n-email').checked }).select('id').single());
+        const rows = [];
+        for (const [i, f] of files.entries()) {
+          const s = await shrink(f), key = `${a.id}/${i + 1}-${Date.now()}${s.ext}`;
+          must(await sb.storage.from('news').upload(key, s.blob, { contentType: s.blob.type || f.type }));
+          rows.push({ announcement_id: a.id, path: key, position: i + 1, width: s.w || null, height: s.h || null });
+        }
+        if (rows.length) must(await sb.from('announcement_photos').insert(rows));
+        flash('Posted ✅'); render();
+      } finally { btn.disabled = false; btn.textContent = 'Post'; }
+    });
+    if (S.compose === 'news') { S.compose = null; open(false); }
+  }
+  $view().querySelectorAll('[data-photo]').forEach(b => b.onclick = () => { const [aid, i] = b.dataset.photo.split('|'); lightbox(photos.filter(p => p.announcement_id === aid), urls, +i); });
   $view().querySelectorAll('[data-read]').forEach(b => b.onclick = () => guard(async () => {
     const id = b.dataset.read;
     if (b.classList.contains('on')) must(await sb.from('announcement_reads').delete().eq('announcement_id', id).eq('member_id', S.user.id));
     else must(await sb.from('announcement_reads').insert({ announcement_id: id }));
     render();
   }));
-  $view().querySelectorAll('[data-del-news]').forEach(b => b.onclick = () => guard(async () => {
-    if (!confirm('Delete this announcement?')) return;
-    must(await sb.from('announcement_reads').delete().eq('announcement_id', b.dataset.delNews).eq('member_id', S.user.id));
-    must(await sb.from('announcements').delete().eq('id', b.dataset.delNews)); render();
-  }));
+  $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
+    const a = items.find(x => x.id === b.dataset.more), own = a.author_id === S.user.id;
+    dialog(`<div class="choose">${own ? '<button id="p-edit"><span class="big">✏️</span><span><b>Edit post</b><small>Change the headline or text</small></span></button>' : ''}
+      <button id="p-del"><span class="big">🗑️</span><span><b>Delete post</b><small>Removes it and its photos for everyone</small></span></button></div>`);
+    if (own) document.getElementById('p-edit').onclick = () => {
+      dialog(`<h2>Edit post</h2><label>Headline</label><input id="e-title" maxlength="120" value="${esc(a.title)}"><label>Text</label><textarea id="e-body">${esc(a.body)}</textarea>
+        <p><button class="primary" id="e-save">Save</button></p>`);
+      document.getElementById('e-save').onclick = () => guard(async () => {
+        const title = document.getElementById('e-title').value.trim(); if (!title) throw new Error('Give it a headline.');
+        must(await sb.from('announcements').update({ title, body: document.getElementById('e-body').value.trim() }).eq('id', a.id));
+        document.getElementById('dlg').close(); render();
+      });
+    };
+    document.getElementById('p-del').onclick = () => guard(async () => {
+      if (!confirm('Delete this post and its photos?')) return;
+      const ps = photos.filter(p => p.announcement_id === a.id).map(p => p.path);
+      if (ps.length) await sb.storage.from('news').remove(ps);
+      must(await sb.from('announcement_reads').delete().eq('announcement_id', a.id).eq('member_id', S.user.id));
+      must(await sb.from('announcements').delete().eq('id', a.id));
+      document.getElementById('dlg').close(); render();
+    });
+  });
   if (!isAdmin()) watchSeen();
-  if (S.compose === 'news' && canPost) { S.compose = null; const t = document.getElementById('n-title'); t.scrollIntoView({ block: 'center' }); t.focus(); }
 }
 // A post counts as seen once at least 60% of it has been on screen for 1.5 s. Sent in small batches.
 function watchSeen() {
@@ -462,12 +598,12 @@ function watchSeen() {
 // ---------- Files library ----------
 async function viewFiles() {
   const L = await lookups();
-  const files = must(await sb.from('library_files').select('*').order('created_at', { ascending: false }));
+  const files = must(await sb.from('library_files').select('*').order('created_at', { ascending: false })).filter(f => seesGroup(f.group_id));
   const canAdd = isAdmin() || isLead();
-  $view().innerHTML = (canAdd ? `<div class="card"><h2>Add a file</h2>
+  $view().innerHTML = (canAdd ? `<div class="slim-add" id="l-open-row"><button class="primary" id="l-open">＋ Upload a file</button></div><div class="card" id="l-form" hidden><h2>Add a file</h2>
       <label>Title</label><input id="l-title" maxlength="160"><label>Note (optional)</label><input id="l-note" maxlength="2000">
       <label>For</label>${targetSelect('l-to', L.groups)}<label>File (up to 20 MB)</label><input type="file" id="l-file">
-      <p><button class="primary" id="l-add">Upload</button></p></div>` : '') +
+      <p class="row" style="flex:0"><button class="primary" id="l-add">Upload</button><button id="l-cancel">Cancel</button></p></div>` : '') +
     `<div class="card"><h2>Shared files</h2>${files.length ? `<ul class="list">${files.map(f => `<li><a href="#" data-dl="${f.id}">${esc(f.title)}</a> ${scopeChip(f.group_id, L)}
       <span class="dim">${esc(L.name[f.uploaded_by] || '')} · ${fmt(f.created_at)}${f.note ? ' · ' + esc(f.note) : ''}</span>
       ${isAdmin() || f.uploaded_by === S.user.id ? ` <a href="#" data-del-file="${f.id}" class="dim">remove</a>` : ''}</li>`).join('')}</ul>` : '<p class="dim">No files yet.</p>'}</div>`;
@@ -476,6 +612,8 @@ async function viewFiles() {
     const f = files.find(x => x.id === a.dataset.delFile); if (!confirm(`Remove "${f.title}"?`)) return;
     must(await sb.from('library_files').delete().eq('id', f.id));
     await sb.storage.from('library').remove([f.file_path]); render(); }); });
+  if (canAdd) { document.getElementById('l-open').onclick = () => { document.getElementById('l-form').hidden = false; document.getElementById('l-open-row').hidden = true; document.getElementById('l-title').focus(); };
+    document.getElementById('l-cancel').onclick = () => render(); }
   if (canAdd) document.getElementById('l-add').onclick = () => guard(async () => {
     const title = document.getElementById('l-title').value.trim(), file = document.getElementById('l-file').files[0], gid = document.getElementById('l-to').value || null;
     if (!title || !file) throw new Error('Add a title and choose a file.');
@@ -497,8 +635,9 @@ const hue = (id) => [...(id || '')].reduce((h, c) => (Math.imul(h, 31) + c.charC
 
 async function viewChat() {
   const L = await lookups();
-  const [chans, un, mineIds] = await Promise.all([sb.from('channels').select('*').order('name'), sb.rpc('channel_unread'),
+  let [chans, un, mineIds] = await Promise.all([sb.from('channels').select('*').order('name'), sb.rpc('channel_unread'),
     sb.from('messages').select('id').eq('author_id', S.user.id).order('created_at', { ascending: false }).limit(500)]).then(rs => rs.map(must));
+  chans = chans.filter(c => seesGroup(c.group_id));
   const C = S.chat = { L, chans, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
     mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null };
   if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
