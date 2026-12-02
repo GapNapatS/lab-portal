@@ -51,7 +51,7 @@ if (!process.env.SUPABASE_DB_PASSWORD) { console.error('load ~/.lab-portal/secre
     }
     if (cmd === 'delete') {
       const { rows: ph } = await c.query('select path from public.announcement_photos where announcement_id = $1', [id]);
-      console.log(`Would delete "${a.title}" (${ph.length} photo file(s): remove them with node scripts/storage.js rm news ${ph.map(p => p.path).join(' ') || '-'})`);
+      console.log(`Would delete "${a.title}" (${ph.length} photo file(s): remove them with node scripts/storage.js rm-news ${ph.map(p => p.path).join(' ') || '-'})`);
       if (!yes) { console.log('Not deleted. Re-run with --yes once Gap has OKed it.'); await c.query('rollback'); return; }
       await asGap(gap.id);
       const r = await c.query('delete from public.announcements where id = $1', [id]);

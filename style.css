@@ -224,3 +224,21 @@ dialog:has(.pop){padding-top:0;overflow:hidden}
 .role-add select{width:auto;padding:3px 8px;font-size:.85rem;border-radius:6px;background:var(--chip)}
 .person .tag[title=Lead]{margin-left:0}
 .grip{cursor:grab;color:var(--dim);padding:0 2px;user-select:none}.role-edit.dragging{opacity:.4}.role-edit.drop{box-shadow:0 -2px 0 var(--accent)}.role-edit button.small{padding:3px 7px;flex:0 0 auto}
+/* M3c step 4: Drive-style Files */
+.dv-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.dv-bar input[type=search]{flex:1 1 200px;border-radius:999px;padding:9px 16px}
+.dv-seg{margin:0}.dv-seg button{padding:5px 12px}
+.dv-crumbs{font-size:.95rem;margin:4px 2px 12px;color:var(--dim)}.dv-crumbs b{color:var(--ink)}.dv-crumbs a{color:var(--dim)}
+.dv.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.dv.grid .dv-item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 12px 10px;display:flex;flex-direction:column;gap:4px;position:relative;cursor:pointer;min-height:118px}
+.dv.grid .dv-ic{font-size:2.2rem;line-height:1}
+.dv.grid .dv-name{font-weight:600;font-size:.92rem;word-break:break-word}
+.dv.grid .dv-sub{font-size:.72rem}
+.dv.list{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.dv.list .dv-item{display:grid;grid-template-columns:32px 1fr auto 34px;gap:10px;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);cursor:pointer;position:relative}
+.dv.list .dv-item:last-child{border-bottom:0}.dv.list .dv-ic{font-size:1.4rem}.dv.list .dv-sub{font-size:.78rem;text-align:right}
+.dv-item:hover{background:var(--chip)}
+.dv-more{border:0;background:none;font-size:1.1rem;padding:0 6px;color:var(--dim);border-radius:6px}
+.dv.grid .dv-more{position:absolute;top:6px;right:6px}
+.dv > p{grid-column:1/-1}
+@media (max-width:720px){.dv.list .dv-sub{display:none}.dv.list .dv-item{grid-template-columns:32px 1fr 34px}}

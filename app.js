@@ -677,36 +677,103 @@ function watchSeen() {
   $view().querySelectorAll('[data-post]').forEach(el => S.obs.observe(el));
 }
 
-// ---------- Files library ----------
+/// ---------- Files like Google Drive: drives (Whole lab + each group), folders, breadcrumb, search, icons, grid/list ----------
+const FICON = [[/\.pdf$/i, '📕'], [/\.(docx?|odt|rtf)$/i, '📘'], [/\.(xlsx?|csv|ods|sav)$/i, '📗'], [/\.(pptx?|key|odp)$/i, '📙'],
+  [/\.(png|jpe?g|gif|webp|heic|svg)$/i, '🖼️'], [/\.(mp4|mov|avi|mkv|webm)$/i, '🎬'], [/\.(mp3|wav|m4a|ogg)$/i, '🎵'], [/\.(zip|rar|7z|gz)$/i, '🗜️']];
+const ficon = (n) => (FICON.find(([r]) => r.test(n || '')) || [0, '📄'])[1];
+const kb = (b) => b == null ? '' : b < 1e6 ? Math.max(1, Math.round(b / 1e3)) + ' KB' : (b / 1e6).toFixed(1) + ' MB';
+function fileViewPref() { try { return localStorage.getItem('fileView') || 'grid'; } catch { return 'grid'; } }
 async function viewFiles() {
   const L = await lookups();
-  const files = must(await sb.from('library_files').select('*').order('created_at', { ascending: false })).filter(f => seesGroup(f.group_id));
-  const canAdd = isAdmin() || isLead();
-  $view().innerHTML = (canAdd ? `<div class="slim-add" id="l-open-row"><button class="primary" id="l-open">＋ Upload a file</button></div><div class="card" id="l-form" hidden><h2>Add a file</h2>
-      <label>Title</label><input id="l-title" maxlength="160"><label>Note (optional)</label><input id="l-note" maxlength="2000">
-      <label>For</label>${targetSelect('l-to', L.groups)}<label>File (up to 20 MB)</label><input type="file" id="l-file">
-      <p class="row" style="flex:0"><button class="primary" id="l-add">Upload</button><button id="l-cancel">Cancel</button></p></div>` : '') +
-    `<div class="card"><h2>Shared files</h2>${files.length ? `<ul class="list">${files.map(f => `<li><a href="#" data-dl="${f.id}">${esc(f.title)}</a> ${scopeChip(f.group_id, L)}
-      <span class="dim">${esc(L.name[f.uploaded_by] || '')} · ${fmt(f.created_at)}${f.note ? ' · ' + esc(f.note) : ''}</span>
-      ${isAdmin() || f.uploaded_by === S.user.id ? ` <a href="#" data-del-file="${f.id}" class="dim">remove</a>` : ''}</li>`).join('')}</ul>` : '<p class="dim">No files yet.</p>'}</div>`;
-  $view().querySelectorAll('[data-dl]').forEach(a => a.onclick = (e) => { e.preventDefault(); const f = files.find(x => x.id === a.dataset.dl); guard(() => download('library', f.file_path, f.file_name)); });
-  $view().querySelectorAll('[data-del-file]').forEach(a => a.onclick = (e) => { e.preventDefault(); guard(async () => {
-    const f = files.find(x => x.id === a.dataset.delFile); if (!confirm(`Remove "${f.title}"?`)) return;
-    must(await sb.from('library_files').delete().eq('id', f.id));
-    await sb.storage.from('library').remove([f.file_path]); render(); }); });
-  if (canAdd) { document.getElementById('l-open').onclick = () => { document.getElementById('l-form').hidden = false; document.getElementById('l-open-row').hidden = true; document.getElementById('l-title').focus(); };
-    document.getElementById('l-cancel').onclick = () => render(); }
-  if (canAdd) document.getElementById('l-add').onclick = () => guard(async () => {
-    const title = document.getElementById('l-title').value.trim(), file = document.getElementById('l-file').files[0], gid = document.getElementById('l-to').value || null;
-    if (!title || !file) throw new Error('Add a title and choose a file.');
-    if (file.size > MAX) throw new Error('File is over 20 MB. Share a Drive link in an announcement instead.');
-    const key = `${gid || 'lab'}/${Date.now()}${safeExt(file.name)}`;
-    must(await sb.storage.from('library').upload(key, file, { contentType: file.type || 'application/octet-stream' }));
-    must(await sb.from('library_files').insert({ title, note: document.getElementById('l-note').value.trim() || null, file_path: key, file_name: file.name, file_size: file.size, group_id: gid }));
+  const [folders, files, mine] = await Promise.all([sb.from('library_folders').select('*').order('name'),
+    sb.from('library_files').select('*').order('title'), sb.from('group_members').select('group_id').eq('member_id', S.user.id)]).then(rs => rs.map(must));
+  const myG = preview() ? S.viewAs.groups : mine.map(r => r.group_id);
+  const drives = [{ gid: null, name: 'Whole lab' }, ...L.groups.filter(g => isAdmin() || myG.includes(g.id)).map(g => ({ gid: g.id, name: g.name }))];
+  const fo = folders.filter(f => seesGroup(f.group_id)), fi = files.filter(f => seesGroup(f.group_id));
+  const D = S.drive = S.drive || { gid: undefined, folder: null };
+  const view = fileViewPref(), q = (S.fileSearch || '').trim().toLowerCase();
+  const canEdit = (gid) => isAdmin() || (gid && S.leadOf.includes(gid));
+  const dname = (gid) => gid ? (L.gname[gid] || 'Group') : 'Whole lab';
+  const pathOf = (fid) => { const out = []; let f = fo.find(x => x.id === fid); while (f) { out.unshift(f); f = fo.find(x => x.id === f.parent_id); } return out; };
+  const item = (kind, x) => {
+    const name = kind === 'folder' ? x.name : x.title, sub = kind === 'folder' ? 'Folder' : `${esc(L.name[x.uploaded_by] || '')} · ${fmt(x.created_at)}${x.file_size ? ' · ' + kb(x.file_size) : ''}`;
+    const where = q ? `<span class="dim small-note">${esc([dname(x.group_id), ...pathOf(kind === 'folder' ? x.parent_id : x.folder_id).map(f => f.name)].join(' › '))}</span>` : '';
+    return `<div class="dv-item" data-kind="${kind}" data-id="${x.id}" tabindex="0" title="${esc(kind === 'file' ? x.file_name : name)}">
+      <span class="dv-ic">${kind === 'folder' ? '📁' : ficon(x.file_name)}</span><span class="dv-name">${esc(name)}${where ? '<br>' + where : ''}</span>
+      <span class="dv-sub dim">${sub}</span>${canEdit(x.group_id) ? `<button class="dv-more" data-more="${kind}|${x.id}" aria-label="More">⋯</button>` : ''}</div>`;
+  };
+  let body, crumbs = '';
+  if (q) {
+    const ff = fo.filter(f => f.name.toLowerCase().includes(q)), fl = fi.filter(f => (f.title + ' ' + f.file_name + ' ' + (f.note || '')).toLowerCase().includes(q));
+    body = ff.length + fl.length ? ff.map(f => item('folder', f)).join('') + fl.map(f => item('file', f)).join('') : '<p class="dim">Nothing matches.</p>';
+    crumbs = `<span>Search results for “${esc(S.fileSearch)}”</span>`;
+  } else if (D.gid === undefined) {
+    body = drives.map(d => `<div class="dv-item drive" data-drive="${d.gid || ''}" tabindex="0"><span class="dv-ic">🗂️</span><span class="dv-name">${esc(d.name)}</span>
+      <span class="dv-sub dim">${fi.filter(f => (f.group_id || null) === d.gid).length} files</span></div>`).join('');
+    crumbs = '<b>Files</b>';
+  } else {
+    const ff = fo.filter(f => (f.group_id || null) === D.gid && (f.parent_id || null) === D.folder), fl = fi.filter(f => (f.group_id || null) === D.gid && (f.folder_id || null) === D.folder);
+    body = ff.length + fl.length ? ff.map(f => item('folder', f)).join('') + fl.map(f => item('file', f)).join('') : `<p class="dim">This folder is empty.${canEdit(D.gid) ? ' Use ＋ New to add a folder or upload files.' : ''}</p>`;
+    crumbs = `<a href="#" data-crumb="root">Files</a> › ${D.folder ? `<a href="#" data-crumb="top">${esc(dname(D.gid))}</a>` : `<b>${esc(dname(D.gid))}</b>`}` +
+      pathOf(D.folder).map((f, i, a) => ' › ' + (i === a.length - 1 ? `<b>${esc(f.name)}</b>` : `<a href="#" data-crumb="${f.id}">${esc(f.name)}</a>`)).join('');
+  }
+  const inDrive = !q && D.gid !== undefined;
+  $view().innerHTML = `<div class="dv-bar"><input id="dv-q" type="search" placeholder="🔍 Search files and folders" value="${esc(S.fileSearch || '')}">
+      <div class="seg dv-seg"><button data-fv="grid" class="${view === 'grid' ? 'on' : ''}" aria-label="Grid">▦</button><button data-fv="list" class="${view === 'list' ? 'on' : ''}" aria-label="List">☰</button></div>
+      ${inDrive && canEdit(D.gid) ? '<button class="primary" id="dv-new">＋ New</button>' : ''}</div>
+    <div class="dv-crumbs">${crumbs}</div><div class="dv ${view}">${body}</div><input type="file" id="dv-up" multiple hidden>`;
+  const go = (gid, folder) => { S.drive = { gid, folder }; S.fileSearch = ''; render(); };
+  const qi = document.getElementById('dv-q'); let qt;
+  qi.oninput = () => { clearTimeout(qt); qt = setTimeout(() => { S.fileSearch = qi.value; render(); setTimeout(() => { const n = document.getElementById('dv-q'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 50); }, 300); };
+  $view().querySelectorAll('[data-fv]').forEach(b => b.onclick = () => { try { localStorage.setItem('fileView', b.dataset.fv); } catch {} render(); });
+  $view().querySelectorAll('[data-crumb]').forEach(a => a.onclick = (e) => { e.preventDefault(); const c = a.dataset.crumb; c === 'root' ? go(undefined, null) : go(D.gid, c === 'top' ? null : c); });
+  $view().querySelectorAll('[data-drive]').forEach(el => el.onclick = () => go(el.dataset.drive || null, null));
+  $view().querySelectorAll('.dv-item[data-kind]').forEach(el => el.onclick = (e) => {
+    if (e.target.closest('[data-more]')) return;
+    if (el.dataset.kind === 'folder') { const f = fo.find(x => x.id === el.dataset.id); go(f.group_id || null, f.id); }
+    else { const f = fi.find(x => x.id === el.dataset.id); guard(() => download('library', f.file_path, f.file_name)); }
+  });
+  $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
+    const [kind, id] = b.dataset.more.split('|'), x = (kind === 'folder' ? fo : fi).find(y => y.id === id), gid = x.group_id || null;
+    const targets = [{ id: '', name: dname(gid) + ' (top)' }, ...fo.filter(f => (f.group_id || null) === gid && f.id !== id && !(kind === 'folder' && pathOf(f.id).some(p => p.id === id)))
+      .map(f => ({ id: f.id, name: [dname(gid), ...pathOf(f.id).map(p => p.name)].join(' › ') }))];
+    dialog(`<h2>${kind === 'folder' ? '📁' : ficon(x.file_name)} ${esc(kind === 'folder' ? x.name : x.title)}</h2>
+      <label>Name</label><input id="dv-name" value="${esc(kind === 'folder' ? x.name : x.title)}">
+      <label>Move to</label><select id="dv-to">${targets.map(t => `<option value="${t.id}" ${(t.id || null) === (kind === 'folder' ? x.parent_id : x.folder_id) ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+      <p class="row" style="flex:0"><button class="primary" id="dv-save">Save</button><button id="dv-del">🗑 Delete</button></p>`);
+    document.getElementById('dv-save').onclick = () => guard(async () => {
+      const name = document.getElementById('dv-name').value.trim(), to = document.getElementById('dv-to').value || null; if (!name) throw new Error('Give it a name.');
+      if (kind === 'folder') must(await sb.from('library_folders').update({ name, parent_id: to }).eq('id', id));
+      else must(await sb.from('library_files').update({ title: name, folder_id: to }).eq('id', id));
+      document.getElementById('dlg').close(); render();
+    });
+    document.getElementById('dv-del').onclick = () => guard(async () => {
+      if (!confirm(`Delete "${kind === 'folder' ? x.name : x.title}"?`)) return;
+      if (kind === 'folder') { const r = await sb.from('library_folders').delete().eq('id', id); if (r.error) throw new Error('Empty the folder first (move or delete what is inside).'); }
+      else { must(await sb.from('library_files').delete().eq('id', id)); await sb.storage.from('library').remove([x.file_path]); }
+      document.getElementById('dlg').close(); render();
+    });
+  });
+  const nb = document.getElementById('dv-new'), up = document.getElementById('dv-up');
+  if (nb) nb.onclick = () => {
+    dialog(`<div class="choose"><button id="dv-mk"><span class="big">📁</span><span><b>New folder</b><small>Inside ${esc(D.folder ? pathOf(D.folder).at(-1).name : dname(D.gid))}</small></span></button>
+      <button id="dv-pick"><span class="big">⬆️</span><span><b>Upload files</b><small>Up to 20 MB each</small></span></button></div>`);
+    document.getElementById('dv-mk').onclick = () => guard(async () => { const name = (prompt('Folder name') || '').trim(); if (!name) return;
+      must(await sb.from('library_folders').insert({ name, group_id: D.gid, parent_id: D.folder })); document.getElementById('dlg').close(); render(); });
+    document.getElementById('dv-pick').onclick = () => { document.getElementById('dlg').close(); up.click(); };
+  };
+  if (up) up.onchange = () => guard(async () => {
+    const list = [...up.files]; if (!list.length) return;
+    const big = list.find(f => f.size > MAX); if (big) throw new Error(`"${big.name}" is over 20 MB. Share a Drive link in an announcement instead.`);
+    flash(`Uploading ${list.length} file(s)…`);
+    for (const [i, f] of list.entries()) {
+      const key = `${D.gid || 'lab'}/${Date.now()}-${i}${safeExt(f.name)}`;
+      must(await sb.storage.from('library').upload(key, f, { contentType: f.type || 'application/octet-stream' }));
+      must(await sb.from('library_files').insert({ title: f.name.replace(/\.[^.]+$/, ''), file_path: key, file_name: f.name, file_size: f.size, group_id: D.gid, folder_id: D.folder }));
+    }
     flash('Uploaded ✅'); render();
   });
 }
-
 // ---------- Chat (Discord-style, slice 1: sidebar with categories, unread + mentions, grouping, replies, reactions, edit/delete) ----------
 const EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '🙏', '✅', '👀'];
 const GROUP_MIN = 7 * 60e3;   // Discord groups a person's messages sent within 7 minutes

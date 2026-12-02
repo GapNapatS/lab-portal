@@ -134,3 +134,46 @@ test('R4 role order: groups have a position the admin sets (Discord drag-to-reor
   assert.equal((await as(U.admin, 'update public.groups set position = 0 where id = $1 returning 1', [G.g2])).length, 1);
   assert.equal((await as(U.lead, 'update public.groups set position = 0 where id = $1 returning 1', [G.g1])).length, 0);
 }));
+
+// ---------- Files like Google Drive: folders (drives = whole lab + each group), moving, renaming ----------
+const folder = async (as, uid, name, group = null, parent = null) => (await as(uid,
+  'insert into public.library_folders (name, group_id, parent_id) values ($1, $2, $3) returning *', [name, group, parent]))[0];
+const libFile = async (as, uid, group = null, folderId = null, key = 'lab/f.pdf') => (await as(uid,
+  "insert into public.library_files (title, file_path, file_name, group_id, folder_id) values ('F', $1, 'f.pdf', $2, $3) returning *", [key, group, folderId]))[0];
+test('D1 folders: admin anywhere, a lead only in their group, members never; a sub-folder stays in its parent\'s drive', () => withTx(async ({ as, refused }) => {
+  const lab = await folder(as, U.admin, 'Papers');
+  const g1 = await folder(as, U.lead, 'Coding', G.g1);
+  await refused(folder(as, U.lead, 'X', G.g2));
+  await refused(folder(as, U.lead, 'X', null));
+  await refused(folder(as, U.m1, 'X', G.g1));
+  const sub = await folder(as, U.admin, 'Sub', G.g1, lab.id);        // asks for Group One but the parent is in Whole lab
+  assert.equal(sub.group_id, null);                                   // the drive comes from the parent
+  await refused(folder(as, U.lead, 'Sub2', G.g1, lab.id));            // a lead cannot add into a Whole-lab folder
+  assert.ok(await folder(as, U.lead, 'Sub3', G.g1, g1.id));
+}));
+test('D2 reading folders follows the drive: group folders only to that group (and the admin)', () => withTx(async ({ as }) => {
+  await folder(as, U.admin, 'Lab'); await folder(as, U.admin, 'G1', G.g1);
+  const names = async (u) => (await as(u, 'select name from public.library_folders order by name')).map(r => r.name);
+  assert.deepEqual(await names(U.m1), ['G1', 'Lab']);
+  assert.deepEqual(await names(U.m3), ['Lab']);
+  assert.deepEqual(await names(U.pend), []);
+}));
+test('D3 files sit in a folder of their own drive; admin and the group\'s lead rename and move them inside it; members cannot', () => withTx(async ({ as, refused }) => {
+  const a = await folder(as, U.admin, 'A', G.g1), b = await folder(as, U.admin, 'B', G.g1), lab = await folder(as, U.admin, 'Lab');
+  await refused(libFile(as, U.admin, G.g1, lab.id, `${G.g1}/x.pdf`));            // folder in another drive
+  const f = await libFile(as, U.lead, G.g1, a.id, `${G.g1}/f.pdf`);
+  assert.equal((await as(U.lead, "update public.library_files set folder_id = $2, title = 'Renamed' where id = $1 returning 1", [f.id, b.id])).length, 1);
+  assert.equal((await as(U.m1, "update public.library_files set title = 'x' where id = $1 returning 1", [f.id])).length, 0);
+  await refused(as(U.admin, 'update public.library_files set folder_id = $2 where id = $1', [f.id, lab.id]));   // across drives: no
+  await refused(as(U.admin, 'update public.library_files set group_id = null where id = $1', [f.id]));
+  assert.equal((await as(U.lead, "update public.library_folders set name = 'A2', parent_id = $2 where id = $1 returning 1", [a.id, b.id])).length, 1);
+  await refused(as(U.lead, 'update public.library_folders set parent_id = $1 where id = $2', [a.id, b.id]));   // a folder inside its own child: no loops
+}));
+test('D4 a folder with files or sub-folders cannot be deleted; an empty one can', () => withTx(async ({ as, refused }) => {
+  const a = await folder(as, U.admin, 'A', G.g1), sub = await folder(as, U.admin, 'S', G.g1, a.id), b = await folder(as, U.admin, 'B', G.g1);
+  await libFile(as, U.admin, G.g1, b.id, `${G.g1}/f.pdf`);
+  await refused(as(U.admin, 'delete from public.library_folders where id = $1', [a.id]));
+  await refused(as(U.admin, 'delete from public.library_folders where id = $1', [b.id]));
+  assert.equal((await as(U.m1, 'delete from public.library_folders where id = $1 returning 1', [sub.id])).length, 0);
+  assert.equal((await as(U.lead, 'delete from public.library_folders where id = $1 returning 1', [sub.id])).length, 1);
+}));
