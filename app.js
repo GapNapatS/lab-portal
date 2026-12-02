@@ -1562,8 +1562,10 @@ async function sigPad() {
   cv.onpointerup = () => { down = false; };
   document.getElementById('sp-clear').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; };
   const store = async (blob) => {
-    await sb.storage.from('signatures').remove(['admin/signature.png']);
-    must(await sb.storage.from('signatures').upload('admin/signature.png', blob, { contentType: 'image/png' }));
+    // upload under a NEW name first, then remove the older ones: remove-then-upload left a gap where the image did not exist,
+    // and storage caches the same path for an hour, so it "vanished, then reappeared" (Gap 2 Dec)
+    must(await sb.storage.from('signatures').upload(`admin/signature-${Date.now()}.png`, blob, { contentType: 'image/png' }));
+    const old = (await sigNames()).slice(1); if (old.length) await sb.storage.from('signatures').remove(old.map(n => 'admin/' + n));
     S.sigImg = null; document.getElementById('dlg').close(); flash('Signature saved ✅');
   };
   document.getElementById('sp-save').onclick = () => guard(async () => { if (!ink) throw new Error('Draw your signature first.');
@@ -1571,9 +1573,16 @@ async function sigPad() {
     await store(await new Promise(ok => cv.toBlob(ok, 'image/png'))); });
   document.getElementById('sp-up').onchange = (e) => guard(async () => { const f = e.target.files[0]; if (f) await store(f); });
 }
+// stored signature files, newest first (signature-<time>.png; the old fixed name signature.png counts as oldest)
+async function sigNames() {
+  const { data } = await sb.storage.from('signatures').list('admin');
+  const rank = (n) => n === 'signature.png' ? 0 : +(/^signature-(\d+)\.png$/.exec(n) || [])[1] || -1;
+  return (data || []).map(f => f.name).filter(n => rank(n) >= 0).sort((a, b) => rank(b) - rank(a));
+}
 async function sigImage() {
   if (S.sigImg) return S.sigImg;
-  const { data } = await sb.storage.from('signatures').createSignedUrl('admin/signature.png', 300);
+  const [name] = await sigNames(); if (!name) return null;
+  const { data } = await sb.storage.from('signatures').createSignedUrl('admin/' + name, 300);
   if (!data) return null;
   const r = await fetch(data.signedUrl); if (!r.ok) return null;
   return (S.sigImg = await r.arrayBuffer());
