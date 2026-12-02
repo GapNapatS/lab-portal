@@ -357,3 +357,15 @@ header:has(.acct-menu:not([hidden])){z-index:10}
 .av-wrap{position:relative;display:inline-flex;flex:0 0 auto}
 .pres{position:absolute;right:-2px;bottom:-2px;width:12px;height:12px;border-radius:50%;border:2px solid var(--card);background:var(--line)}
 .pres.online{background:#3ba55d}.pres.away{background:#faa61a}
+
+/* M4: chat part 2 + signatures */
+.m-img{display:block;max-width:min(320px,100%);max-height:240px;border-radius:8px;margin-top:4px;cursor:zoom-in;background:var(--chip)}
+.flink,.ext{color:var(--accent,#5865f2);text-decoration:none;font-weight:500}.flink:hover,.ext:hover{text-decoration:underline}
+.older{text-align:center;padding:8px}
+.emoji-pop{display:flex;flex-wrap:wrap;gap:2px;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--card);margin-top:6px;max-width:340px}
+.emoji-pop button{flex:0 0 auto;width:34px;height:34px;padding:0;font-size:1.2rem;background:transparent;border:0;border-radius:6px;cursor:pointer}.emoji-pop button:hover{background:var(--chip)}
+.emoji-pop[hidden]{display:none}
+.thread .thr-m{padding:8px 10px;border-left:3px solid var(--line);margin:6px 0}.thread .thr-m.sel{border-left-color:var(--accent,#5865f2);background:var(--chip)}
+.dv-item.flash{background:rgba(88,101,242,.18)}
+.sig-row{list-style:none;padding:8px 0;border-top:1px solid var(--line)}.sig .list{padding:0;margin:0}
+#typing{min-height:1.2em}

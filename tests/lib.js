@@ -53,7 +53,7 @@ async function withTx(fn) {
     // live content (e.g. Gap's own test post and channel) must not change test counts: hide it inside this
     // transaction only; the rollback below puts every live row back untouched
     await c.query('begin;\n' + pending + ';\n' +
-      'delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks; delete from public.projects;\n' + FIXTURE);
+      'delete from public.announcements; delete from public.channels; delete from public.library_files; delete from public.tasks; delete from public.projects; delete from public.member_profiles;\n' + FIXTURE);
     await fn(helpers(c));
   } finally { await c.query('rollback'); }
 }

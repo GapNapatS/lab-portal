@@ -124,6 +124,7 @@ const TABS = [['tasks', '☑️', 'Tasks'], ['projects', '🗂️', 'Projects'],
 function render() {
   S.seq = (S.seq || 0) + 1;
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
+  if (S.tch) { sb.removeChannel(S.tch); S.tch = null; }
   if (S.obs) { S.obs.disconnect(); S.obs = null; }
   if (!['tasks', 'projects', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
   document.body.classList.add('app');
@@ -154,7 +155,9 @@ function createChooser() {
 // ---------- Tasks tab = My tasks only. Tracking who has sent what lives on the Projects tab (Gap, 2 Dec 2026: one place, not two) ----------
 async function viewTasks() {
   if (S.compose === 'task') { S.tab = 'projects'; return viewProjects(); }
-  return viewMine();
+  const my = S.seq;
+  await viewMine();
+  if (my === S.seq) await sigPanel();
 }
 async function formLists() {
   return Promise.all([sb.from('groups').select('*').order('name'), sb.from('members').select('id,name,status,role').in('status', ['active', 'invited']).order('name')]).then(rs => rs.map(must));
@@ -1156,7 +1159,9 @@ async function viewChat() {
   chans = chans.filter(c => seesGroup(c.group_id));
   const picks = isAdmin() ? must(await sb.from('channel_members').select('*')) : [];
   const C = S.chat = { L, chans, picks, msgs: [], rx: [], unread: Object.fromEntries(un.map(r => [r.channel_id, { n: +r.unread, m: +r.mentions }])),
-    mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null };
+    mine: new Set(mineIds.map(r => r.id)), replyTo: null, editing: null, collapsed: S.chat?.collapsed || {}, lastRead: null, imgs: {}, more: false, typing: {}, files: {}, links: {} };
+  C.files = Object.fromEntries(must(await sb.from('library_files').select('id,title,group_id,folder_id')).map(f => [f.id, f]));
+  C.links = Object.fromEntries(Object.values(C.files).map(f => [f.title, f.id]));
   if (!S.chan || !chans.some(c => c.id === S.chan)) S.chan = chans[0]?.id || null;
   // phones show either the channel list or one channel (Discord mobile); the list alone opens nothing and marks nothing read
   C.listOnly = matchMedia('(max-width:720px)').matches && S.chatPane !== 'chat';
@@ -1167,8 +1172,9 @@ async function viewChat() {
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
         <div class="comp-row"><label class="attach" title="Attach a file">＋<input type="file" id="m-file" hidden></label>
+          <button class="attach" id="m-link" title="Link a file from Files" type="button">🔗</button><button class="attach" id="m-emoji" title="Emoji" type="button">😊</button>
           <textarea id="m-body" rows="1" placeholder="Message #${esc(chans.find(c => c.id === S.chan).name)}"></textarea>
-          <button class="primary" id="m-send">Send</button></div><div id="m-filename" class="dim"></div></div>`
+          <button class="primary" id="m-send">Send</button></div><div id="m-filename" class="dim"></div><div id="typing" class="dim small-note"></div><div id="emoji-pop" class="emoji-pop" hidden></div></div>`
       : '<div class="pane-head"><span class="dim">No channels yet.</span></div>'}</section></div>`;
   renderSide();
   S.rt = sb.channel('chat-live')
@@ -1190,6 +1196,7 @@ async function viewChat() {
   C.lastRead = mine[0]?.last_read_at || null;
   C.msgs = must(await sb.from('messages').select('*').eq('channel_id', S.chan).order('created_at', { ascending: false }).limit(100)).reverse();
   C.rx = C.msgs.length ? must(await sb.from('message_reactions').select('*').in('message_id', C.msgs.map(m => m.id))) : [];
+  C.more = C.msgs.length >= 100;
   renderMsgs(true);
   markRead();
   bindChat();
@@ -1242,12 +1249,27 @@ async function channelForm(ch) {
 }
 
 // Mentions are stored as <@member id> (as Discord does) and typed as @Full Name.
-const showMentions = (body, L) => esc(body).replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`);
-const toTyped = (body, L) => (body || '').replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'));
+const showMentions = (body, L) => esc(body)
+  .replace(/&lt;@everyone&gt;/g, '<span class="mention me">@everyone</span>')
+  .replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`)
+  .replace(/&lt;#f:([0-9a-f-]{36})&gt;/g, (_, id) => `<a href="#" class="flink" data-fid="${id}" title="Open in Files">📎 ${esc(S.chat?.files?.[id]?.title || 'a file')}</a>`)
+  .replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer" class="ext">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)} ↗</a>`);
+const toTyped = (body, L) => (body || '').replace(/<@everyone>/g, '@everyone').replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'))
+  .replace(/<#f:([0-9a-f-]{36})>/g, (_, id) => '📎 ' + (S.chat?.files?.[id]?.title || 'file'));
 function toStored(text, L) {
   const names = Object.entries(L.name).sort((a, b) => b[1].length - a[1].length);
+  if (isAdmin()) text = text.split('@everyone').join('<@everyone>');
   for (const [id, n] of names) text = text.split('@' + n).join(`<@${id}>`);
+  for (const [t, id] of Object.entries(S.chat?.links || {}).sort((a, b) => b[0].length - a[0].length)) text = text.split('📎 ' + t).join(`<#f:${id}>`);
   return text;
+}
+const IMG_RE = /\.(png|jpe?g|gif|webp)$/i;
+// signed URLs for images shown inline in chat (private bucket); cached per chat visit
+async function fillImages() {
+  const C = S.chat; if (!C) return;
+  const els = [...document.querySelectorAll('#msgs img[data-mimg]')], need = [...new Set(els.map(e => e.dataset.mimg).filter(p => !C.imgs[p]))];
+  if (need.length) ((await sb.storage.from('chat').createSignedUrls(need, 3600)).data || []).forEach(u => { if (u.signedUrl) C.imgs[u.path] = u.signedUrl; });
+  els.forEach(e => { const u = C.imgs[e.dataset.mimg]; if (u && e.getAttribute('src') !== u) e.src = u; });
 }
 
 function renderMsgs(toBottom) {
@@ -1264,7 +1286,8 @@ function renderMsgs(toBottom) {
     html += msgHtml(m, compact, L);
     prev = m;
   }
-  box.innerHTML = html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>';
+  box.innerHTML = (C.more ? '<div class="older"><button class="small" id="older">Load older messages</button></div>' : '') + (html || '<p class="dim" style="padding:14px">No messages yet. Say hello.</p>');
+  fillImages().catch(() => {});
   if (toBottom) { const nw = box.querySelector('.divider.new'); if (nw) nw.scrollIntoView({ block: 'center' }); else box.scrollTop = box.scrollHeight; }
   else if (nearBottom) box.scrollTop = box.scrollHeight;
   if (C.editing) { const t = document.getElementById('edit-box'); if (t) { if (typeof draft === 'string') t.value = draft; t.focus(); t.setSelectionRange(t.value.length, t.value.length); } }
@@ -1273,7 +1296,7 @@ function msgHtml(m, compact, L) {
   const C = S.chat, name = L.name[m.author_id] || 'Former member', own = m.author_id === S.user.id;
   const ref = m.reply_to && C.msgs.find(x => x.id === m.reply_to);
   const rx = {}; C.rx.filter(r => r.message_id === m.id).forEach(r => (rx[r.emoji] = rx[r.emoji] || []).push(r.member_id));
-  const mentionsMe = (m.body || '').includes(`<@${S.user.id}>`) || (ref && ref.author_id === S.user.id && !own);
+  const mentionsMe = (m.body || '').includes(`<@${S.user.id}>`) || (m.body || '').includes('<@everyone>') || (ref && ref.author_id === S.user.id && !own);
   const body = C.editing === m.id
     ? `<textarea id="edit-box" class="edit-box">${esc(toTyped(m.body, L))}</textarea><div class="dim small-note">Enter to save · Esc to cancel</div>`
     : `${m.body ? showMentions(m.body, L) : ''}${m.edited_at ? ' <span class="dim edited">(edited)</span>' : ''}`;
@@ -1283,9 +1306,10 @@ function msgHtml(m, compact, L) {
       : `<span class="avatar" style="background:hsl(${hue(m.author_id)} 45% 45%)">${avInner(m.author_id, name)}</span>
          <div class="m-head"><b>${esc(name)}</b> <span class="dim time">${fmt(m.created_at)}</span></div>`}
     <div class="m-body">${body}</div>
+    ${m.file_path && IMG_RE.test(m.file_name || m.file_path) ? `<img class="m-img" data-mimg="${esc(m.file_path)}" alt="${esc(m.file_name || 'image')}">` : ''}
     ${m.file_path ? `<div class="m-file"><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}
     ${Object.keys(rx).length ? `<div class="rx">${Object.entries(rx).map(([e, who]) => `<button class="rx-chip ${who.includes(S.user.id) ? 'on' : ''}" data-rx="${esc(e)}" title="${esc(who.map(w => L.name[w] || '?').join(', '))}">${esc(e)} ${who.length}</button>`).join('')}</div>` : ''}
-    <div class="m-actions"><button data-act="react" title="Add reaction">😊</button><button data-act="reply" title="Reply">↩</button>
+    <div class="m-actions"><button data-act="react" title="Add reaction">😊</button><button data-act="reply" title="Reply">↩</button>${m.reply_to || C.msgs.some(x => x.reply_to === m.id) ? '<button data-act="thread" title="Open the thread">🧵</button>' : ''}
       ${own ? '<button data-act="edit" title="Edit">✏️</button>' : ''}${own || isAdmin() ? '<button data-act="del" title="Delete">🗑</button>' : ''}</div>
   </div>`;
 }
@@ -1297,7 +1321,7 @@ function onNewMessage(m) {
     C.msgs.push(m); renderMsgs(); markRead();
   } else if (m.author_id !== S.user.id && C.chans.some(c => c.id === m.channel_id)) {
     const u = C.unread[m.channel_id] = C.unread[m.channel_id] || { n: 0, m: 0 };
-    u.n++; if ((m.body || '').includes(`<@${S.user.id}>`) || (m.reply_to && S.chat.mine?.has(m.reply_to))) u.m++;
+    u.n++; if ((m.body || '').includes(`<@${S.user.id}>`) || (m.body || '').includes('<@everyone>') || (m.reply_to && S.chat.mine?.has(m.reply_to))) u.m++;
     renderSide();
   }
 }
@@ -1332,16 +1356,43 @@ async function saveEdit(mid) {
   C.editing = null; renderMsgs();
 }
 
+// older messages: 100 at a time, keeping your place
+async function loadOlder() {
+  const C = S.chat, box = document.getElementById('msgs'); if (!C.msgs.length) return;
+  const got = must(await sb.from('messages').select('*').eq('channel_id', S.chan).lt('created_at', C.msgs[0].created_at).order('created_at', { ascending: false }).limit(100)).reverse();
+  C.more = got.length >= 100;
+  if (got.length) { C.rx.push(...must(await sb.from('message_reactions').select('*').in('message_id', got.map(m => m.id)))); C.msgs = [...got, ...C.msgs]; }
+  const h = box.scrollHeight, t = box.scrollTop; renderMsgs(false); box.scrollTop = box.scrollHeight - h + t;
+}
+// a thread = the message you tapped, what it replies to, and everything that answers it
+function openThread(mid) {
+  const C = S.chat, byId = Object.fromEntries(C.msgs.map(m => [m.id, m]));
+  let root = byId[mid]; while (root && root.reply_to && byId[root.reply_to]) root = byId[root.reply_to];
+  if (!root) return;
+  const seen = new Set([root.id]), order = [root]; let grew = true;
+  while (grew) { grew = false; for (const m of C.msgs) if (!seen.has(m.id) && seen.has(m.reply_to)) { seen.add(m.id); order.push(m); grew = true; } }
+  order.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  dialog(`<h2>Thread</h2><div class="thread">${order.map(m => `<div class="thr-m ${m.id === mid ? 'sel' : ''}"><b>${esc(C.L.name[m.author_id] || 'Former member')}</b> <span class="dim">${fmt(m.created_at)}</span>
+    <div>${m.body ? showMentions(m.body, C.L) : '📎 ' + esc(m.file_name || 'file')}</div></div>`).join('')}</div><p><button class="primary" id="thr-reply">Reply to the last message</button></p>`);
+  document.getElementById('thr-reply').onclick = () => { document.getElementById('dlg').close(); setReply(order[order.length - 1].id); document.getElementById('m-body')?.focus(); };
+}
 function bindChat() {
   const C = S.chat, box = document.getElementById('msgs'), ta = document.getElementById('m-body'), send = document.getElementById('m-send'), fileIn = document.getElementById('m-file');
   box.onclick = (e) => guard(async () => {
     const el = e.target, row = el.closest('.m'), mid = row?.dataset.mid;
+    if (el.closest('#older')) return loadOlder();
+    if (el.matches('img[data-mimg]')) { const u = C.imgs[el.dataset.mimg]; if (u) window.open(u, '_blank', 'noopener'); return; }
+    if (el.closest('[data-fid]')) { e.preventDefault(); const f = C.files[el.closest('[data-fid]').dataset.fid]; if (!f) return flash('You cannot open that file.');
+      S.drive = { gid: f.group_id || null, folder: f.folder_id || null }; S.fileSearch = ''; S.tab = 'files'; render();
+      let n = 0; const iv = setInterval(() => { const x = document.querySelector(`.dv-item[data-id="${f.id}"]`); if (x) { x.scrollIntoView({ block: 'center' }); x.classList.add('flash'); setTimeout(() => x.classList.remove('flash'), 2500); clearInterval(iv); } else if (++n > 30) clearInterval(iv); }, 150);
+      return; }
     if (el.closest('[data-mfile]')) { e.preventDefault(); const a = el.closest('[data-mfile]'); return download('chat', a.dataset.mfile, a.dataset.mname); }
     if (el.closest('[data-jump]')) { const t = box.querySelector(`[data-mid="${el.closest('[data-jump]').dataset.jump}"]`); if (t) { t.scrollIntoView({ block: 'center' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1500); } return; }
     if (el.closest('[data-rx]')) return toggleReaction(mid, el.closest('[data-rx]').dataset.rx);
     if (el.closest('[data-pick]')) return toggleReaction(mid, el.closest('[data-pick]').dataset.pick);
     const act = el.closest('[data-act]')?.dataset.act;
     if (act === 'reply') return setReply(mid);
+    if (act === 'thread') return openThread(mid);
     if (act === 'edit') { C.editing = mid; return renderMsgs(); }
     if (act === 'del') { if (!confirm('Delete this message?')) return; must(await sb.from('messages').delete().eq('id', mid)); C.msgs = C.msgs.filter(m => m.id !== mid); return renderMsgs(); }
     if (act === 'react') { box.querySelectorAll('.rx-pick').forEach(p => p.remove());
@@ -1357,7 +1408,7 @@ function bindChat() {
   const pop = document.getElementById('mention-pop'); let sel = 0, hits = [];
   const query = () => { const m = /@([^@\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : null; };
   const showPop = () => {
-    const q = query(); hits = q === null ? [] : Object.entries(C.L.name).filter(([id, n]) => id !== S.user.id && n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
+    const q = query(); hits = q === null ? [] : [...(isAdmin() ? [['everyone', 'everyone']] : []), ...Object.entries(C.L.name).filter(([id]) => id !== S.user.id)].filter(([, n]) => n.toLowerCase().startsWith(q.toLowerCase())).slice(0, 6);
     pop.hidden = !hits.length; sel = Math.min(sel, Math.max(hits.length - 1, 0));
     pop.innerHTML = hits.map(([id, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-pick-name="${i}">@${esc(n)}</div>`).join('');
   };
@@ -1378,6 +1429,27 @@ function bindChat() {
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
   };
+  // typing indicator (Realtime broadcast, nothing stored)
+  const tch = S.tch = sb.channel('typing:' + S.chan, { config: { broadcast: { self: false } } });
+  const paintTyping = () => { const now = Date.now(), who = Object.entries(C.typing).filter(([, t]) => now - t < 4000).map(([id]) => (C.L.name[id] || 'Someone').split(/\s+/)[0]);
+    const el = document.getElementById('typing'); if (el) el.textContent = who.length ? (who.length > 2 ? 'Several people are typing…' : who.join(' and ') + (who.length > 1 ? ' are' : ' is') + ' typing…') : ''; };
+  tch.on('broadcast', { event: 'typing' }, ({ payload }) => { C.typing[payload.id] = Date.now(); paintTyping(); setTimeout(paintTyping, 4200); }).subscribe();
+  let lastTyped = 0; const prevInput = ta.oninput;
+  ta.oninput = () => { prevInput(); if (ta.value.trim() && Date.now() - lastTyped > 2500) { lastTyped = Date.now(); tch.send({ type: 'broadcast', event: 'typing', payload: { id: S.user.id } }); } };
+  // emoji picker and "link a file from Files"
+  const EMO = '😀 😂 🙂 😉 😍 🤔 😅 😭 😮 🙏 👍 👎 👏 🙌 💪 🎉 ✅ ❌ ⚠️ ❤️ 🔥 ✨ 👀 📌 📎 📝 📅 ⏰ 💡 🧠 📊 🧪 ☕'.split(' ');
+  const insert = (txt) => { const p = ta.selectionStart; ta.value = ta.value.slice(0, p) + txt + ta.value.slice(ta.selectionEnd); ta.focus(); ta.selectionStart = ta.selectionEnd = p + txt.length; ta.oninput(); };
+  const ep = document.getElementById('emoji-pop');
+  document.getElementById('m-emoji').onclick = () => { ep.hidden = !ep.hidden; ep.innerHTML = EMO.map(x => `<button type="button" data-e="${x}">${x}</button>`).join(''); };
+  ep.onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) { insert(b.dataset.e); } };
+  document.getElementById('m-link').onclick = () => {
+    const list = Object.values(C.files).sort((a, b) => a.title.localeCompare(b.title));
+    if (!list.length) return flash('No files to link yet.');
+    dialog(`<h2>Link a file</h2><p class="dim">The message shows the file name; tapping it opens the file in Files.</p><input id="lk-q" type="search" placeholder="Search files">
+      <div id="lk-list" class="pick-list">${list.map(f => `<button class="small lk" data-lk="${f.id}" type="button">📎 ${esc(f.title)}</button>`).join('')}</div>`);
+    document.getElementById('lk-q').oninput = (e) => document.querySelectorAll('#lk-list .lk').forEach(b => { b.hidden = !b.textContent.toLowerCase().includes(e.target.value.toLowerCase()); });
+    document.getElementById('lk-list').onclick = (e) => { const b = e.target.closest('[data-lk]'); if (!b) return; document.getElementById('dlg').close(); insert('📎 ' + C.files[b.dataset.lk].title + ' '); };
+  };
   fileIn.onchange = () => { document.getElementById('m-filename').textContent = fileIn.files[0] ? '📎 ' + fileIn.files[0].name : ''; };
   send.onclick = () => guard(async () => {
     const body = toStored(ta.value.trim(), C.L), file = fileIn.files[0];
@@ -1397,6 +1469,136 @@ function bindChat() {
       ta.value = ''; ta.style.height = 'auto'; fileIn.value = ''; document.getElementById('m-filename').textContent = '';
       setReply(null); C.lastRead = new Date().toISOString(); renderMsgs(true); markRead();
     } finally { send.disabled = false; }
+  });
+}
+
+// ---------- Signature requests (Gap, 2 Dec 2026): a member sends a PDF to be signed, it queues for the admin, the signed copy comes back ----------
+// The PDF is stamped in the admin's browser (pdf.js draws the page, pdf-lib places the signature image); nothing leaves Supabase.
+const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
+async function pdfTools() {
+  await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'), loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js')]);
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+const SIGCHIP = { pending: '⏳ waiting for Gap', signed: '✅ signed', declined: '✖ declined' };
+async function sigPanel() {
+  const my = S.seq, box = $view(); if (!box || preview()) return;
+  const rows = must(await sb.from('signature_requests').select('*').order('created_at', { ascending: false }));
+  if (my !== S.seq) return;
+  const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
+  const mineRows = rows.filter(r => r.requester_id === S.user.id), waiting = rows.filter(r => r.status === 'pending' && r.requester_id !== S.user.id);
+  const line = (r, admin) => `<li class="sig-row"><b>${esc(r.title)}</b> <span class="chip">${SIGCHIP[r.status]}</span>${admin ? ` <span class="dim">from ${esc(names[r.requester_id] || '?')}</span>` : ''}
+    <span class="dim"> · ${fmt(r.created_at)}</span>${r.note ? `<br><span class="dim">${esc(r.note)}</span>` : ''}${r.reply ? `<br><i>Reply: ${esc(r.reply)}</i>` : ''}
+    <span class="row" style="flex:0;gap:6px;margin-top:4px">
+      ${admin && r.status === 'pending' ? `<button class="small primary" data-sg-sign="${r.id}">Open and sign</button><button class="small" data-sg-no="${r.id}">Decline</button>` : ''}
+      ${!admin && r.status === 'signed' ? `<button class="small primary" data-sg-get="${r.id}">⬇ Download signed copy</button>` : ''}
+      ${!admin && r.status !== 'signed' ? `<button class="small" data-sg-del="${r.id}">${r.status === 'pending' ? 'Withdraw' : 'Clear'}</button>` : ''}
+      ${admin || r.status === 'signed' ? '' : `<button class="small" data-sg-orig="${r.id}">View what I sent</button>`}</span></li>`;
+  const html = `<div class="card sig"><h2>✍️ Signatures</h2>
+    <p class="dim">Need Gap to sign a PDF (a form, a letter)? Send it here and the signed copy comes back to this page.</p>
+    <p><button class="small primary" id="sg-new">＋ Ask for a signature</button>${isAdmin() ? ' <button class="small" id="sg-mysig">My signature image</button>' : ''}</p>
+    ${isAdmin() && waiting.length ? `<h3>Waiting for you (${waiting.length})</h3><ul class="list">${waiting.map(r => line(r, true)).join('')}</ul>` : ''}
+    ${mineRows.length ? `<h3>${isAdmin() ? 'My own requests' : 'Your requests'}</h3><ul class="list">${mineRows.map(r => line(r, false)).join('')}</ul>` : ''}</div>`;
+  box.insertAdjacentHTML('afterbegin', html);
+  const R = (id) => rows.find(r => r.id === id);
+  document.getElementById('sg-new').onclick = () => sigNew();
+  const ms = document.getElementById('sg-mysig'); if (ms) ms.onclick = () => guard(sigPad);
+  box.querySelectorAll('[data-sg-sign]').forEach(b => b.onclick = () => guard(() => sigSign(R(b.dataset.sgSign), names)));
+  box.querySelectorAll('[data-sg-no]').forEach(b => b.onclick = () => guard(async () => { const why = prompt('Why not? (the student sees this)', ''); if (why === null) return;
+    must(await sb.from('signature_requests').update({ status: 'declined', reply: why.trim() || null }).eq('id', b.dataset.sgNo)); render(); }));
+  box.querySelectorAll('[data-sg-get]').forEach(b => b.onclick = () => guard(() => { const r = R(b.dataset.sgGet); return download('signatures', r.signed_path, r.signed_name || 'signed.pdf'); }));
+  box.querySelectorAll('[data-sg-orig]').forEach(b => b.onclick = () => guard(() => { const r = R(b.dataset.sgOrig); return download('signatures', r.file_path, r.file_name); }));
+  box.querySelectorAll('[data-sg-del]').forEach(b => b.onclick = () => guard(async () => { const r = R(b.dataset.sgDel);
+    if (!confirm(r.status === 'pending' ? 'Withdraw this request?' : 'Remove it from your list?')) return;
+    must(await sb.from('signature_requests').delete().eq('id', r.id));
+    await sb.storage.from('signatures').remove([r.file_path, ...(r.signed_path ? [r.signed_path] : [])]); render(); }));
+}
+function sigNew() {
+  dialog(`<h2>Ask for a signature</h2><label>What is it?</label><input id="sg-title" maxlength="160" placeholder="e.g. Leave form, recommendation letter">
+    <label>Note for Gap (optional: where to sign, deadline)</label><textarea id="sg-note" maxlength="2000"></textarea>
+    <label>The PDF (up to 20 MB)</label><input type="file" id="sg-file" accept="application/pdf,.pdf">
+    <p class="dim">Only you and Gap can see it. When he has signed, the copy appears on this page.</p>
+    <p><button class="primary" id="sg-send">Send</button></p>`);
+  document.getElementById('sg-send').onclick = () => guard(async () => {
+    const title = document.getElementById('sg-title').value.trim(), note = document.getElementById('sg-note').value.trim(), f = document.getElementById('sg-file').files[0];
+    if (!title) throw new Error('Say what it is.'); if (!f) throw new Error('Choose the PDF.');
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') throw new Error('It has to be a PDF.');
+    if (f.size > MAX) throw new Error('File is over 20 MB.');
+    const b = document.getElementById('sg-send'); b.disabled = true; b.textContent = 'Sending…';
+    try {
+      const id = crypto.randomUUID(), path = `${S.user.id}/${id}/original.pdf`;
+      must(await sb.storage.from('signatures').upload(path, f, { contentType: 'application/pdf' }));
+      const { error } = await sb.from('signature_requests').insert({ id, title, note: note || null, file_path: path, file_name: f.name });
+      if (error) { await sb.storage.from('signatures').remove([path]); throw error; }
+      document.getElementById('dlg').close(); flash('Sent to Gap ✅'); render();
+    } finally { b.disabled = false; }
+  });
+}
+// the admin's signature image: draw it once, stored where only the admin can read it
+async function sigPad() {
+  dialog(`<h2>My signature</h2><p class="dim">Sign with your finger or mouse. It is saved privately and used when you place it on a PDF.</p>
+    <canvas id="sp" width="520" height="180" style="width:100%;max-width:520px;border:1px dashed var(--line);border-radius:8px;touch-action:none;background:#fff"></canvas>
+    <p class="row" style="flex:0"><button class="primary" id="sp-save">Save</button><button id="sp-clear">Clear</button><label class="attach-btn" style="margin:0">Or upload a PNG<input type="file" id="sp-up" accept="image/png" hidden></label></p>`);
+  const cv = document.getElementById('sp'), g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false;
+  const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
+  cv.onpointermove = (e) => { if (!down) return; const [x, y] = pt(e); g.lineTo(x, y); g.stroke(); };
+  cv.onpointerup = () => { down = false; };
+  document.getElementById('sp-clear').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; };
+  const store = async (blob) => {
+    await sb.storage.from('signatures').remove(['admin/signature.png']);
+    must(await sb.storage.from('signatures').upload('admin/signature.png', blob, { contentType: 'image/png' }));
+    S.sigImg = null; document.getElementById('dlg').close(); flash('Signature saved ✅');
+  };
+  document.getElementById('sp-save').onclick = () => guard(async () => { if (!ink) throw new Error('Draw your signature first.');
+    // the pad is transparent where nothing is drawn, so the PNG sits cleanly on the page
+    await store(await new Promise(ok => cv.toBlob(ok, 'image/png'))); });
+  document.getElementById('sp-up').onchange = (e) => guard(async () => { const f = e.target.files[0]; if (f) await store(f); });
+}
+async function sigImage() {
+  if (S.sigImg) return S.sigImg;
+  const { data } = await sb.storage.from('signatures').createSignedUrl('admin/signature.png', 300);
+  if (!data) return null;
+  const r = await fetch(data.signedUrl); if (!r.ok) return null;
+  return (S.sigImg = await r.arrayBuffer());
+}
+// place the signature: pick the page, tap where it goes, size it, stamp and send back
+async function sigSign(r, names) {
+  const img = await sigImage();
+  if (!img) { flash('Draw your signature first.'); return sigPad(); }
+  await pdfTools();
+  const u = must(await sb.storage.from('signatures').createSignedUrl(r.file_path, 300)).signedUrl;
+  const bytes = new Uint8Array(await (await fetch(u)).arrayBuffer());
+  const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' }));
+  const st = { page: 1, cx: 0.7, cy: 0.85, w: 0.25 };
+  dialog(`<h2>Sign: ${esc(r.title)}</h2><p class="dim">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}<br>Tap the page where your signature goes. Drag to adjust.</p>
+    <p class="row" style="flex:0;align-items:center"><button class="small" id="sg-prev">‹</button><span id="sg-pg"></span><button class="small" id="sg-next">›</button>
+      <label style="margin:0 0 0 12px">Size <input type="range" id="sg-size" min="8" max="60" value="25" style="width:120px"></label></p>
+    <div id="sg-wrap" style="position:relative;width:100%;max-width:640px;touch-action:none;border:1px solid var(--line)"><canvas id="sg-cv" style="width:100%;display:block"></canvas>
+      <img id="sg-ov" src="${imgUrl}" alt="" style="position:absolute;transform:translate(-50%,-50%);pointer-events:none;mix-blend-mode:multiply"></div>
+    <p class="row" style="flex:0"><button class="primary" id="sg-do">Sign and send back</button></p>`);
+  const cv = document.getElementById('sg-cv'), wrap = document.getElementById('sg-wrap'), ov = document.getElementById('sg-ov');
+  const place = () => { ov.style.left = st.cx * 100 + '%'; ov.style.top = st.cy * 100 + '%'; ov.style.width = st.w * 100 + '%'; };
+  const draw = async () => { const pg = await pdf.getPage(st.page), vp = pg.getViewport({ scale: 1.5 }); cv.width = vp.width; cv.height = vp.height;
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; document.getElementById('sg-pg').textContent = `Page ${st.page} of ${pdf.numPages}`; place(); };
+  const move = (e) => { const b = wrap.getBoundingClientRect(); st.cx = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); st.cy = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)); place(); };
+  let drag = false; wrap.onpointerdown = (e) => { drag = true; wrap.setPointerCapture(e.pointerId); move(e); }; wrap.onpointermove = (e) => { if (drag) move(e); }; wrap.onpointerup = () => { drag = false; };
+  document.getElementById('sg-size').oninput = (e) => { st.w = +e.target.value / 100; place(); };
+  document.getElementById('sg-prev').onclick = () => { if (st.page > 1) { st.page--; guard(draw); } };
+  document.getElementById('sg-next').onclick = () => { if (st.page < pdf.numPages) { st.page++; guard(draw); } };
+  await draw();
+  document.getElementById('sg-do').onclick = () => guard(async () => {
+    const btn = document.getElementById('sg-do'); btn.disabled = true; btn.textContent = 'Signing…';
+    try {
+      const { PDFDocument } = window.PDFLib, doc = await PDFDocument.load(bytes, { ignoreEncryption: true }), png = await doc.embedPng(img), page = doc.getPage(st.page - 1);
+      const { width: W, height: H } = page.getSize(), w = st.w * W, h = w * png.height / png.width;
+      page.drawImage(png, { x: st.cx * W - w / 2, y: H - st.cy * H - h / 2, width: w, height: h });
+      const out = await doc.save(), path = `${r.requester_id}/${r.id}/signed.pdf`;
+      await sb.storage.from('signatures').remove([path]);
+      must(await sb.storage.from('signatures').upload(path, new Blob([out], { type: 'application/pdf' }), { contentType: 'application/pdf' }));
+      must(await sb.from('signature_requests').update({ status: 'signed', signed_path: path, signed_name: r.file_name.replace(/\.pdf$/i, '') + ' (signed).pdf', signed_at: new Date().toISOString() }).eq('id', r.id));
+      URL.revokeObjectURL(imgUrl); document.getElementById('dlg').close(); flash('Signed and sent back ✅'); render();
+    } finally { btn.disabled = false; btn.textContent = 'Sign and send back'; }
   });
 }
 

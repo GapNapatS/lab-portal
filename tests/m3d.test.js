@@ -87,7 +87,7 @@ test('PR6 profile photos: private bucket, images only, 300 KB, own folder; the l
   await put(U.m1, `${U.m1}/me.jpg`);
   await refused(put(U.m2, `${U.m1}/hijack.jpg`));
   await refused(put(U.pend, `${U.pend}/p.jpg`));
-  const see = async (u) => (await as(u, "select name from storage.objects where bucket_id = 'avatars'")).length;
+  const see = async (u) => (await as(u, "select name from storage.objects where bucket_id = 'avatars' and name like '00000000-%'")).length;   // test people only: real profile photos exist live
   assert.equal(await see(U.m3), 1); assert.equal(await see(U.pend), 0);
 }));
 
