@@ -55,6 +55,7 @@ async function start(user) {
   if (S.me.status === 'pending') return info('Your request to join is waiting for Gap to approve it. You will see your tasks here once approved.');
   if (S.me.status === 'removed') return info('Your access to the lab portal has ended. If this is a mistake, ask Gap.');
   S.leadOf = must(await sb.from('group_members').select('group_id').eq('member_id', user.id).eq('is_lead', true)).map(r => r.group_id);
+  await loadAvatars();
   accountMenu();
   initPeople();
   render();
@@ -67,7 +68,7 @@ function setTheme(t) {
 }
 function accountMenu() {
   const name = S.me?.name || S.user.user_metadata?.full_name || S.user.email;
-  const av = `<span class="avatar" style="background:hsl(${hue(S.user.id)} 45% 45%)">${esc(initials(name))}</span>`;
+  const av = `<span class="avatar" style="background:hsl(${hue(S.user.id)} 45% 45%)">${avInner(S.user.id, name)}</span>`;
   const box = document.getElementById('acct');
   box.innerHTML = `<button class="acct-btn" id="acct-btn" aria-haspopup="true" aria-expanded="false" title="${esc(S.user.email)}">${av}<span class="nm">${esc(name)}</span></button><div class="acct-menu" id="acct-menu" hidden></div>`;
   const menu = document.getElementById('acct-menu'), btn = document.getElementById('acct-btn');
@@ -381,7 +382,7 @@ async function renderPeople() {
   people.forEach(p => { const t = topRole(p, groups); sections.get(t ? (t.id || 'admin') : 'none').list.push(p); });
   const isLeadAny = (p) => p.groups.some(x => x.is_lead);
   const row = (p) => { const t = topRole(p, groups);
-    return `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${esc(initials(p.name))}</span>
+    return `<button class="person" data-person="${p.id}"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${avInner(p.id, p.name)}</span>
       <span class="pname" style="${t ? `color:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
   const linkOpts = invited.length ? `<option value="">New person</option>${invited.map(r => `<option value="${r.id}">This is ${esc(r.name)}</option>`).join('')}` : '';
   box.innerHTML = `<div class="people-head"><span>People — ${people.length}</span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
@@ -418,7 +419,7 @@ function profileCard(id) {
     ...P.groups.filter(g => !p.groups.some(x => x.group_id === g.id)).map(g => ({ k: 'g:' + g.id, label: g.name })),
     ...p.groups.filter(x => !x.is_lead).map(x => ({ k: 'lead:' + x.group_id, label: '👑 Lead of ' + (gname[x.group_id]?.name || '') }))] : [];
   dialog(`<div class="pop"><div class="pop-banner" style="background:${t ? t.color : 'var(--chip)'}"></div>
-      <span class="avatar pop-av" style="background:hsl(${hue(id)} 45% 45%)">${esc(initials(p.name))}</span>
+      <span class="avatar pop-av" style="background:hsl(${hue(id)} 45% 45%)">${avInner(id, p.name)}</span>
       <div class="pop-body"><h2>${esc(p.name)}</h2>${r ? `<p class="dim" style="margin:0">${esc(r.email || '')}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</p>` : ''}
         <div id="pc-prof"></div>
         <div class="role-head" style="margin-top:14px">Roles</div>
@@ -542,7 +543,7 @@ async function viewNews() {
   const canPost = isAdmin() || isLead();
   const short = (t) => new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const ago = (t) => { const m = (Date.now() - new Date(t)) / 60e3; return m < 1 ? 'just now' : m < 60 ? Math.floor(m) + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : m < 10080 ? Math.floor(m / 1440) + ' d' : short(t); };
-  const av = (id, name) => `<span class="avatar" style="background:hsl(${hue(id)} 45% 45%)">${esc(initials(name))}</span>`;
+  const av = (id, name) => `<span class="avatar" style="background:hsl(${hue(id)} 45% 45%)">${avInner(id, name)}</span>`;
   const seenBlock = (a) => {   // admin only; members are never shown this
     const audience = a.group_id ? people.filter(p => gm.some(g => g.group_id === a.group_id && g.member_id === p.id)) : people;
     const v = views.filter(x => x.announcement_id === a.id);
@@ -655,6 +656,16 @@ function watchSeen() {
 const VIS = [['me', 'Only me'], ['admins', 'Admins'], ['groups', 'My groups'], ['lab', 'Everyone in the lab']];
 const PFIELDS = [['first_name', 'First name', 60], ['last_name', 'Last name', 60], ['nickname', 'Nickname', 40], ['phone', 'Phone', 30], ['pronouns', 'Pronouns', 30], ['about', 'About me', 300]];
 const avatarCache = {};
+// every member's photo (if they set one), signed once and kept in S.avatars; shown in News, Chat, People and profile cards
+async function loadAvatars() {
+  try {
+    const rows = (await sb.rpc('avatar_paths')).data || [], m = {};
+    const urls = rows.length ? ((await sb.storage.from('avatars').createSignedUrls(rows.map(r => r.photo_path), 3600)).data || []) : [];
+    rows.forEach(r => { const u = urls.find(x => x.path === r.photo_path); if (u && u.signedUrl) m[r.member_id] = u.signedUrl; });
+    S.avatars = m;
+  } catch { S.avatars = S.avatars || {}; }
+}
+const avInner = (id, name) => (S.avatars && S.avatars[id]) ? `<img src="${esc(S.avatars[id])}" alt="">` : esc(initials(name));
 async function avatarUrl(path) {
   if (!path) return '';
   if (!avatarCache[path]) { const { data } = await sb.storage.from('avatars').createSignedUrl(path, 3600); avatarCache[path] = data?.signedUrl || ''; }
@@ -753,13 +764,13 @@ async function settingsProfile(main) {
     must(await sb.storage.from('avatars').upload(key, blob, { contentType: 'image/jpeg' }));
     if (mine.photo_path) await sb.storage.from('avatars').remove([mine.photo_path]);
     must(await sb.from('member_profiles').upsert({ member_id: S.user.id, photo_path: key }, { onConflict: 'member_id' }));
-    accountMenu(); guard(renderPeople); setPic(await avatarUrl(key));
+    await loadAvatars(); accountMenu(); guard(renderPeople); setPic(await avatarUrl(key));
   });
   const rm = document.getElementById('s-phx');
   if (rm) rm.onclick = () => guard(async () => {
     await sb.storage.from('avatars').remove([mine.photo_path]);
     must(await sb.from('member_profiles').update({ photo_path: null }).eq('member_id', S.user.id));
-    accountMenu(); guard(renderPeople); setPic(''); rm.remove();
+    await loadAvatars(); accountMenu(); guard(renderPeople); setPic(''); rm.remove();
   });
   document.getElementById('s-save').onclick = () => guard(async () => {
     const name = document.getElementById('s-name').value.trim();
@@ -1013,7 +1024,7 @@ function msgHtml(m, compact, L) {
   return `<div class="m ${compact ? 'compact' : ''} ${m.reply_to ? 'has-ref' : ''} ${mentionsMe ? 'mentioned' : ''}" data-mid="${m.id}">
     ${m.reply_to ? `<div class="reply-ref" data-jump="${m.reply_to}">↱ ${ref ? `<b>@${esc(L.name[ref.author_id] || '?')}</b> ${esc(toTyped(ref.body, L).slice(0, 90)) || '📎 file'}` : '<i>an earlier message</i>'}</div>` : ''}
     ${compact ? `<span class="hover-time">${hhmm(m.created_at)}</span>`
-      : `<span class="avatar" style="background:hsl(${hue(m.author_id)} 45% 45%)">${esc(initials(name))}</span>
+      : `<span class="avatar" style="background:hsl(${hue(m.author_id)} 45% 45%)">${avInner(m.author_id, name)}</span>
          <div class="m-head"><b>${esc(name)}</b> <span class="dim time">${fmt(m.created_at)}</span></div>`}
     <div class="m-body">${body}</div>
     ${m.file_path ? `<div class="m-file"><a href="#" data-mfile="${esc(m.file_path)}" data-mname="${esc(m.file_name || 'file')}">📎 ${esc(m.file_name || 'file')}</a></div>` : ''}

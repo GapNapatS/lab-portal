@@ -90,3 +90,13 @@ test('PR6 profile photos: private bucket, images only, 300 KB, own folder; the l
   const see = async (u) => (await as(u, "select name from storage.objects where bucket_id = 'avatars'")).length;
   assert.equal(await see(U.m3), 1); assert.equal(await see(U.pend), 0);
 }));
+
+// ---------- Photos shown everywhere (Gap, 2 Dec: everyone can see profile pictures) ----------
+test('PR7 avatar_paths() lists photos of active members for active members only', () => withTx(async ({ as, refused }) => {
+  await as(U.m1, "insert into public.member_profiles (member_id, photo_path) values ($1, $2)", [U.m1, `${U.m1}/a.jpg`]);
+  await as(U.m2, "insert into public.member_profiles (member_id, about) values ($1, 'no photo')", [U.m2]);
+  const rows = await as(U.m3, 'select * from public.avatar_paths()');
+  assert.deepEqual(rows.map(r => [r.member_id, r.photo_path]), [[U.m1, `${U.m1}/a.jpg`]]);
+  assert.equal((await as(U.pend, 'select * from public.avatar_paths()')).length, 0);
+  await refused(as(null, 'select * from public.avatar_paths()'));
+}));
