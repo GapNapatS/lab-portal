@@ -3,3 +3,4 @@
 - v0.2.0 (2026-12-03): Notifications (bell, phone push), Fill & Sign editor rework, security fixes
 - v0.3.0 (2026-12-03): Design pass: News text fix, dark-mode contrast, toasts above dialogs, card status control, task urgency order, bell list, plain errors, phone Files views, test data cleared
 - v0.4.0 (2026-12-03): Getting-started checklist for new members
+- v0.4.1 (2026-12-03): Practice step: attach a file and describe it
