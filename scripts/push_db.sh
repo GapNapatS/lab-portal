@@ -30,11 +30,11 @@ case "$target" in
     ;;
   prod)
     # 1. every migration file must already be applied on beta (beta is where changes are tried first)
-    missing=$(npx supabase db push --remote="$BETA_REF" --password "$BETA_DB_PASSWORD" --dry-run 2>/dev/null | grep -E '^ • ' || true)
+    missing=$(npx supabase db push --remote="$BETA_REF" --password "$BETA_DB_PASSWORD" --dry-run 2>/dev/null | grep -F '"migrations":["' || true)
     if [ -n "$missing" ]; then echo "NOT PUSHED: these migrations are not on beta yet (run: bash scripts/push_db.sh):" >&2; echo "$missing" >&2; exit 1; fi
     run_tests beta || { echo "NOT PUSHED: tests are not all green on beta." >&2; exit 1; }
     # 2. nothing to do? then stop (no needless backup)
-    pending=$(npx supabase db push --remote --dry-run 2>/dev/null | grep -E '^ • ' || true)
+    pending=$(npx supabase db push --remote --dry-run 2>/dev/null | grep -F '"migrations":["' || true)
     if [ -z "$pending" ]; then echo "Production is already up to date."; exit 0; fi
     echo "Will push to PRODUCTION:"; echo "$pending"
     # 3. backup first, then tests against prod, then push
