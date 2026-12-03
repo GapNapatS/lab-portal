@@ -24,7 +24,7 @@ const api = async (method, p, body, type) => { const r = await fetch(URL + '/sto
 
 (async () => {
   const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres',
-    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
   await c.connect();
   const q = async (s, p) => (await c.query(s, p)).rows;
   try {

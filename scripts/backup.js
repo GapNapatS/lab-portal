@@ -15,7 +15,7 @@ function passphrase() {
   const p = crypto.randomBytes(24).toString('base64url'); fs.appendFileSync(SECRETS, `\nBACKUP_PASSPHRASE=${p}\n`);
   console.log('Made BACKUP_PASSPHRASE in secrets.env. Copy it to your password manager now.'); return p;
 }
-const client = () => new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+const client = () => new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
 
 async function dump(c) {
   const { rows: tabs } = await c.query("select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' order by 1");

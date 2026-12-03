@@ -6,7 +6,7 @@ const { Client } = require('../tests/node_modules/pg');
 try { for (const l of fs.readFileSync(path.join(os.homedir(), '.lab-portal', 'secrets.env'), 'utf8').split(/\r?\n/)) { const m = l.match(/^([A-Z_]+)=(.*)$/); if (m && !(m[1] in process.env)) process.env[m[1]] = m[2]; } } catch {}
 const yes = process.argv.includes('--yes'), URL = 'https://besicdfanpioxyteqlrg.supabase.co', KEY = process.env.SUPABASE_SERVICE_KEY;
 (async () => {
-  const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+  const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
   await c.connect();
   try {
     // stored files that belong to rows about to go (chat files of old messages, submission files of old submissions): listed first, deleted after the database step

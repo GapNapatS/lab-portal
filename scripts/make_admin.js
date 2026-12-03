@@ -5,7 +5,7 @@ const [email, name] = process.argv.slice(2);
 if (!email || !name || !process.env.SUPABASE_DB_PASSWORD) { console.error('usage: node scripts/make_admin.js <email> "<name>" (secrets loaded)'); process.exit(1); }
 (async () => {
   const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres',
-    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
   await c.connect();
   const { rows: [u] } = await c.query('select id, email from auth.users where lower(email) = lower($1)', [email]);
   if (!u) { console.error('That account has not signed in to the site yet.'); process.exit(1); }

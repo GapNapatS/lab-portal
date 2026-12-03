@@ -21,5 +21,5 @@ test('R4 no script or test turns off certificate checking without the shared opt
   // current state: encrypted but unverified DB connections are a known accepted risk until Gap downloads the CA (fix 9); this pins the count so it cannot spread
   const files = ['tests/lib.js', ...fs.readdirSync(path.join(root, 'scripts')).map(f => 'scripts/' + f)].filter(f => /\.js$/.test(f));
   const n = files.filter(f => /rejectUnauthorized:\s*false/.test(read(f))).length;
-  assert.ok(n <= 11, 'rejectUnauthorized:false spread to more files: ' + n);
+  assert.ok(n === 0, 'rejectUnauthorized:false is still in: ' + n);
 });

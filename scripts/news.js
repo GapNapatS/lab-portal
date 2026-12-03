@@ -17,7 +17,7 @@ if (!process.env.SUPABASE_DB_PASSWORD) { console.error('load ~/.lab-portal/secre
 
 (async () => {
   const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres',
-    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+    user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
   await c.connect();
   const asGap = async (gap) => { await c.query('set local role authenticated');
     await c.query("select set_config('request.jwt.claims', $1, true)", [JSON.stringify({ sub: gap, role: 'authenticated' })]); };

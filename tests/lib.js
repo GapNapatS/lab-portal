@@ -12,7 +12,7 @@ const { Client } = require('pg');
 const REF = 'besicdfanpioxyteqlrg';
 const conn = {
   host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres',
-  user: 'postgres.' + REF, password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false },
+  user: 'postgres.' + REF, password: process.env.SUPABASE_DB_PASSWORD, ssl: require('../scripts/db_ssl.js'),
 };
 if (!process.env.SUPABASE_DB_PASSWORD) { console.error('SUPABASE_DB_PASSWORD not set: load ~/.lab-portal/secrets.env first'); process.exit(1); }
 const MIG = path.join(__dirname, '..', 'supabase', 'migrations');

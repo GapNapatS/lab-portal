@@ -8,7 +8,7 @@ const URL = 'https://besicdfanpioxyteqlrg.supabase.co', KEY = process.env.SUPABA
 const argv = process.argv.slice(2), email = argv.find(a => !a.startsWith('--')), yes = argv.includes('--yes'), keep = argv.includes('--keep-submissions');
 if (!email || !process.env.SUPABASE_DB_PASSWORD || !KEY) { console.error('usage: node scripts/forget_member.js <email> [--keep-submissions] [--yes]  (needs secrets.env)'); process.exit(1); }
 (async () => {
-  const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: { rejectUnauthorized: false } });
+  const c = new Client({ host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres', user: 'postgres.besicdfanpioxyteqlrg', password: process.env.SUPABASE_DB_PASSWORD, ssl: require('./db_ssl.js') });
   await c.connect();
   try {
     const { rows: ms } = await c.query('select id, name, email, status, role from public.members where lower(email) = lower($1) or lower(personal_email) = lower($1)', [email]);
