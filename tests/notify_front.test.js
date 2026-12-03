@@ -85,3 +85,9 @@ test('NF9 phone fixes round 2 (Gap 3 Dec): toolbar buttons do not stretch, line 
 test('NF10 the signature is cropped to its ink and the pad is tall enough for a big stroke', () => {
   assert.match(app, /crop to the ink/); assert.match(app, /id="fs-padc" width="520" height="240"/);
 });
+
+test('NF11 editor round 3 (Gap 3 Dec): tool strip is one scrolling row, quick texts, redraw signature, thinner line', () => {
+  assert.match(css, /#fs-tools\{flex:1 1 100%!important;flex-wrap:nowrap;overflow-x:auto/);
+  assert.match(app, /id="fs-quick"/); assert.match(app, /id="fs-redraw"/); assert.match(app, /localStorage\.setItem\(QK/);
+  assert.match(rd('fillsign.js'), /line: \{ lines: \[\[\[-0\.5, 0\], \[0\.5, 0\]\]\], stroke: 0\.03/);
+});

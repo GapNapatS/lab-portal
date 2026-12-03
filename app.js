@@ -2049,7 +2049,9 @@ async function sigSign(r, names) {
       <select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
       <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
       <span id="fs-selbar" class="row" style="flex:0;gap:4px" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑</button></span>
+      <button class="small" id="fs-redraw" title="Draw a new signature">✍ Redraw signature</button>
       <button class="primary small" id="fs-save" style="margin-left:auto">Save and send back</button></div>
+    <div class="fs-quick" id="fs-quick"><span class="dim">Quick text:</span></div>
     <p class="dim fs-hint" id="fs-hint"></p>
     <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
       <canvas id="fs-padc" width="520" height="240"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
@@ -2067,10 +2069,21 @@ async function sigSign(r, names) {
   const toolBtns = $q('fs-tools');
   TOOLS.forEach(([k, ic, tip, lab]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic + ' ' + lab; b.title = tip; b.setAttribute('aria-label', tip);
     b.onclick = () => { if (k === 'sig' && !img) { showPad(); return; } hidePad(); setTool(tool === k && k !== 'select' ? 'select' : k); }; toolBtns.appendChild(b); });
+  // quick texts: your name and anything you add (kept on this device); tap one, then tap the page to drop it there
+  let preset = '';
+  const QK = 'fs-quick', myName = names[S.user.id] || '';
+  const quickList = () => { let l = []; try { l = JSON.parse(localStorage.getItem(QK) || '[]'); } catch (e) {} return [...new Set([myName, ...l].filter(Boolean))]; };
+  const paintQuick = () => { const box = $q('fs-quick'); box.querySelectorAll('.fs-chip,.fs-chipadd').forEach(n => n.remove());
+    for (const t of quickList()) { const b = document.createElement('button'); b.className = 'small fs-chip'; b.textContent = t; b.title = 'Tap, then tap the page. Long-press to remove.';
+      b.onclick = () => { preset = t; setTool('text'); $q('fs-hint').textContent = 'Now tap where "' + t + '" goes.'; };
+      let timer = null; b.onpointerdown = () => { timer = setTimeout(() => { timer = 'x'; if (t !== myName && confirm('Remove "' + t + '" from quick texts?')) { localStorage.setItem(QK, JSON.stringify(quickList().filter(v => v !== t && v !== myName))); paintQuick(); } }, 700); };
+      b.onpointerup = b.onpointerleave = () => { if (timer && timer !== 'x') clearTimeout(timer); }; box.appendChild(b); }
+    const add = document.createElement('button'); add.className = 'small fs-chipadd'; add.textContent = '＋ Add';
+    add.onclick = () => { const v = (prompt('Text to keep as a quick text (for example your ID number or address):') || '').trim(); if (!v) return; localStorage.setItem(QK, JSON.stringify([...quickList().filter(x => x !== myName), v])); paintQuick(); }; box.appendChild(add); };
   let padC = null; const hidePad = () => { $q('fs-pad').hidden = true; };
   const showPad = () => { $q('fs-pad').hidden = false; if (!padC) { padC = padCanvas($q('fs-padc')); $q('fs-padclear').onclick = padC.clear; $q('fs-padx').onclick = hidePad;
     $q('fs-padok').onclick = () => guard(async () => { if (!padC.hasInk()) throw new Error('Draw your signature first.'); const b = await padC.blob(); await saveSigBlob(b); img = await b.arrayBuffer(); S.sigImg = img;
-      imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' })); hidePad(); padC.clear(); setTool('sig'); flash('Signature saved ✅'); }); } };
+      imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' })); hidePad(); padC.clear(); repaint(); setTool('sig'); flash('Signature saved ✅'); }); } };
   const setTool = (k) => { tool = k; toolBtns.querySelectorAll('.fs-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k)); pagesBox.classList.toggle('placing', k !== 'select'); $q('fs-hint').textContent = hints[k]; };
   const touch = () => { dirty = true; };
   const snap = () => { hist.push(items); touch(); };
@@ -2108,7 +2121,7 @@ async function sigSign(r, names) {
     e.target.onpointerup = () => { e.target.onpointermove = e.target.onpointerup = null; }; };
   const place = (pi, e) => { const pg = pageEls[pi].wrap.getBoundingClientRect(), fx = clamp((e.clientX - pg.left) / pg.width, 0, 1), fy = clamp((e.clientY - pg.top) / pg.height, 0, 1);
     snap(); let it; justPlaced = true; setTimeout(() => { justPlaced = false; }, 500);
-    if (tool === 'text' || tool === 'date') { const fs = last.text; it = { t: 'text', p: pi, x: fx, y: clamp(fy - 0.6 * fs * pg.width / pg.height, 0, 1), fs, s: tool === 'date' ? FSg.formatDate(new Date(), dfmt) : '', date: tool === 'date' }; }
+    if (tool === 'text' || tool === 'date') { const fs = last.text; it = { t: 'text', p: pi, x: fx, y: clamp(fy - 0.6 * fs * pg.width / pg.height, 0, 1), fs, s: tool === 'date' ? FSg.formatDate(new Date(), dfmt) : (tool === 'text' ? preset : ''), date: tool === 'date' }; preset = ''; }
     else it = { t: tool, p: pi, x: fx, y: fy, w: last[tool] };
     items.push(it); const was = tool; setTool('select'); setSel(items.length - 1); paintPage(pi);
     if (it.t === 'text' && !it.s) pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); else if (was === 'date') pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); };
@@ -2131,7 +2144,7 @@ async function sigSign(r, names) {
     wrap.onpointerdown = (e) => { if (e.target.closest('.fs-it')) return; if (tool === 'select') { setSel(-1); if (document.activeElement) document.activeElement.blur(); return; } place(pi, e); }; }
   // placing: a real click would move focus away from the new text box a moment later, so stop that default
   pagesBox.addEventListener('mousedown', (e) => { if ((tool !== 'select' || justPlaced) && !e.target.closest('.fs-it')) e.preventDefault(); });
-  setTool('select'); setSel(-1);
+  setTool('select'); setSel(-1); paintQuick(); $q('fs-redraw').onclick = () => { setTool('select'); showPad(); };
   for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1.6 }), { cv } = pageEls[n - 1]; cv.width = vp.width; cv.height = vp.height; cv.style.aspectRatio = vp.width + ' / ' + vp.height;
     await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; if (!dlg.open) return; }
 

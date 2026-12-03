@@ -521,3 +521,9 @@ header:has(.bell-menu:not([hidden])){z-index:10}
 .fs-bar .row>*,#fs-selbar>*,.fs-padbox .row>*{flex:0 0 auto}
 .fs-tool{min-width:0;white-space:nowrap}
 html{touch-action:pan-x pan-y}
+
+/* the tool strip is one scrolling row (the inline flex:0 collapsed its width, so every button wrapped onto its own line) */
+#fs-tools{flex:1 1 100%!important;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px}
+#fs-selbar{flex:1 1 100%!important;flex-wrap:nowrap}
+.fs-bar select{flex:0 0 auto;max-width:48%}
+.fs-quick{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow-x:auto;padding:6px 0 0;flex:none}.fs-chip,.fs-chipadd{white-space:nowrap;flex:0 0 auto}
