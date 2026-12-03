@@ -4,7 +4,7 @@
 const WORDING_APPROVED = true;   // Gap OK'd all 12 wordings, 3 Dec
 const NKIND = {
   submission: ['📥', 'New submission to check'], signature: ['✍️', 'Document waiting for your signature'], signature_nudge: ['✍️', 'Still waiting for your signature'],
-  mention: ['💬', 'You were mentioned in chat'], news_mention: ['📰', 'You were mentioned in News'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'You have a task due tomorrow'], late: ['⚠️', 'A task is overdue'],
+  mention: ['💬', 'You were mentioned in chat'], news_mention: ['📰', 'You were mentioned in News'], chat: ['💬', 'New messages in this chat'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'You have a task due tomorrow'], late: ['⚠️', 'A task is overdue'],
   escalation: ['⚠️', 'A task is still overdue'], move_request: ['📅', 'Deadline move requested'], move_decision: ['📅', 'Your deadline request was answered'], checked: ['✅', 'Your submission was checked'],
 };
 const wasOn = () => { try { return localStorage.getItem('pushOn') === '1'; } catch { return false; } };
@@ -229,3 +229,21 @@ document.addEventListener('click', (e) => {
   if (m) { e.preventDefault(); moveRequestDialog(m.dataset.move, m.dataset.dl); }
   if (s) { e.preventDefault(); snoozeDialog(s.dataset.sgSnooze); }
 });
+
+// ---------- mute a chat (v1.1, Gap 3-4 Dec): for a chosen time, or until you unmute. Mentions still reach you. Database: mute_channel / unmute_channel (migration cm1) ----------
+const chatMutedNow = (ch) => { const m = S.chat?.mutes; return !!m && ch in m && (m[ch] === null || new Date(m[ch]).getTime() > Date.now()); };
+function chatMuteDialog(ch) {
+  const C = S.chat, name = C.chans.find(c => c.id === ch)?.name || 'this chat', now = chatMutedNow(ch);
+  const set = (mins) => guard(async () => {
+    must(await sb.rpc('mute_channel', { p_channel: ch, p_minutes: mins }));
+    C.mutes[ch] = mins === null ? null : new Date(Date.now() + mins * 60000).toISOString();
+    document.getElementById('dlg').close(); flash(mins === null ? 'Muted until you unmute.' : 'Muted.'); render();
+  });
+  dialog(`<h2>Notifications for # ${esc(name)}</h2>
+    ${now ? `<p>${C.mutes[ch] === null ? 'Muted until you turn it back on.' : 'Muted until ' + esc(fmt(C.mutes[ch])) + '.'} You are still told when someone mentions you.</p><p><button class="primary" id="mu-off">Turn notifications back on</button></p><hr>` : '<p class="dim">You get a notification when there are new messages here. Mute it for a while if you want quiet. You are still told when someone mentions you.</p>'}
+    <div class="choose">${[['1 hour', 60], ['8 hours', 480], ['1 week', 10080], ['Until I turn it back on', null]].map(([l, m]) => `<button data-mu="${m === null ? '' : m}"><span><b>${esc(l)}</b></span></button>`).join('')}</div>
+    <label>Or for a time you choose</label><div style="display:flex;gap:8px"><input id="mu-n" type="number" min="1" max="365" value="2" style="width:80px"><select id="mu-u"><option value="60">hours</option><option value="1440">days</option></select><button id="mu-go">Mute</button></div>`);
+  document.querySelectorAll('[data-mu]').forEach(b => b.onclick = () => set(b.dataset.mu === '' ? null : +b.dataset.mu));
+  document.getElementById('mu-go').onclick = () => { const n = Math.floor(+document.getElementById('mu-n').value), u = +document.getElementById('mu-u').value; if (!(n >= 1) || n * u > 525600) return flash('Choose between 1 hour and 1 year.', true); set(n * u); };
+  const off = document.getElementById('mu-off'); if (off) off.onclick = () => guard(async () => { must(await sb.rpc('unmute_channel', { p_channel: ch })); delete C.mutes[ch]; document.getElementById('dlg').close(); flash('Notifications are back on.'); render(); });
+}

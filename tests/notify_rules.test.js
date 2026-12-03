@@ -170,7 +170,8 @@ test('N26 pushPayload titles are capped so the lock screen stays short', () => {
   assert.ok(p.body.length <= 120);
 });
 test('N27 all 12 wordings approved by Gap (3 Dec): students may get them; an unknown or unapproved template still only goes to Gap', () => {
-  assert.ok(Object.entries(R.TEMPLATES).every(([k, t]) => t.approved === true));
+  assert.ok(Object.entries(R.TEMPLATES).every(([k, t]) => t.approved === true || k === 'chat'));   // 'chat' (v1.1) waits for Gap's OK of the wording
+  assert.equal(R.canSend({ template: 'chat', recipientIsAdmin: false }), false); assert.equal(R.canSend({ template: 'chat', recipientIsAdmin: true }), true);
   assert.equal(R.canSend({ template: 'news_mention', recipientIsAdmin: false }), true); assert.equal(R.canSend({ template: 'news_mention', recipientIsAdmin: true }), true);
   assert.equal(R.canSend({ template: 'reminder', recipientIsAdmin: false }), true);
   assert.equal(R.TEMPLATES.reminder.title, 'You have a task due tomorrow'); assert.equal(R.TEMPLATES.late.title, 'A task is overdue');

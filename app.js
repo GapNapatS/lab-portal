@@ -162,13 +162,13 @@ function joinForm() {
 
 // ---------- layout: Instagram-style bottom bar (Tasks · News · ＋ · Files · Chat) + People side panel ----------
 const canCreate = () => isAdmin() || isLead();
-const TABS = [['tasks', '☑️', 'Tasks'], ['projects', '🗂️', 'Projects'], ['news', '📰', 'News'], ['create'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
+const TABS = [['tasks', '☑️', 'Tasks'], ['projects', '🗂️', 'Projects'], ['news', '📰', 'News'], ['create'], ['schedule', '📅', 'Schedule'], ['files', '📁', 'Files'], ['chat', '💬', 'Chat']];
 function render() {
   S.seq = (S.seq || 0) + 1;
   if (S.rt) { sb.removeChannel(S.rt); S.rt = null; }
   if (S.tch) { sb.removeChannel(S.tch); S.tch = null; }
   if (S.obs) { S.obs.disconnect(); S.obs = null; }
-  if (!['tasks', 'projects', 'news', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
+  if (!['tasks', 'projects', 'news', 'schedule', 'files', 'chat'].includes(S.tab)) S.tab = 'tasks';
   document.body.classList.add('app');
   const bar = document.getElementById('bar'); bar.hidden = false;
   bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
@@ -179,7 +179,7 @@ function render() {
   if (canCreate()) document.getElementById('create').onclick = createChooser;
   $app.innerHTML = (preview() ? `<div class="preview-banner"><b>👀 Student view: what ${esc(S.viewAs.label)} sees. Nothing is saved.</b><button class="small" id="pv-exit">Exit</button></div>` : '') + '<div id="view"><p class="dim">Loading…</p></div>';
   if (preview()) document.getElementById('pv-exit').onclick = () => { S.viewAs = null; initPeople(); render(); };
-  guard(({ tasks: viewTasks, projects: viewProjects, news: viewNews, files: viewFiles, chat: viewChat })[S.tab]);
+  guard(({ tasks: viewTasks, projects: viewProjects, news: viewNews, schedule: () => viewSchedule(), files: viewFiles, chat: viewChat })[S.tab]);
 }
 const $view = () => document.getElementById('view');
 
@@ -1418,7 +1418,7 @@ async function viewFiles() {
   paint();
 }
 // ---------- Chat (Discord-style, slice 1: sidebar with categories, unread + mentions, grouping, replies, reactions, edit/delete) ----------
-const EMOJI = ['👍', '❤️', '😂', '🎉', '😮', '🙏', '✅', '👀'];
+const EMOJI = ['👍', '❤️', '🫀', '😂', '🎉', '😮', '🙏', '✅', '👀'];
 const GROUP_MIN = 7 * 60e3;   // Discord groups a person's messages sent within 7 minutes
 const hhmm = (t) => new Date(t).toLocaleTimeString('en-GB', { timeZone: 'Asia/Bangkok', hour: '2-digit', minute: '2-digit' });
 const dayLabel = (t) => new Date(t).toLocaleDateString('en-GB', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'long', year: 'numeric' });
@@ -1439,6 +1439,7 @@ async function viewChat() {
   C.links = Object.fromEntries(Object.values(C.files).map(f => [f.title, f.id]));
   C.emo = Object.fromEntries(((await sb.from('custom_emoji').select('name,path,created_by')).data || []).map(e => [e.name, e]));   // an app update before the database update just shows no custom emoji   // lab custom emoji, used as :name:
   C.emoUrl = {}; C.polls = {};
+  C.mutes = Object.fromEntries(((await sb.from('channel_mutes').select('channel_id,muted_until')).data || []).map(r => [r.channel_id, r.muted_until]));   // an app update before the database update just shows no mutes
   C.myGroups = preview() ? S.viewAs.groups : must(await sb.from('group_members').select('group_id').eq('member_id', S.user.id)).map(r => r.group_id);
   const fbGroup = C.fb = L.groups.find(g => g.name === 'Beta testing' && seesGroup(g.id)) || null;   // bugs and suggestions list lives in the Beta testing group
   if (!(S.chan === 'fb' && fbGroup) && (!S.chan || !chans.some(c => c.id === S.chan))) S.chan = chans[0]?.id || null;
@@ -1451,7 +1452,7 @@ async function viewChat() {
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
-        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b>${chans.find(c => c.id === S.chan).description ? `<span class="chan-desc">${esc(chans.find(c => c.id === S.chan).description)}</span>` : ''}<span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages here aren't private. Use another app for private chats.</span><button class="small" id="pins" title="Pinned messages" style="margin-left:auto">📌 Pinned</button>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel">⚙</button>' : (!preview() && S.leadOf.includes(chans.find(c => c.id === S.chan).group_id) ? '<button class="small" id="ch-desc" title="Edit the description">✏️ Description</button>' : '')}</div>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b>${chans.find(c => c.id === S.chan).description ? `<span class="chan-desc">${esc(chans.find(c => c.id === S.chan).description)}</span>` : ''}<span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages here aren't private. Use another app for private chats.</span><button class="small" id="pins" title="Pinned messages" style="margin-left:auto">📌 Pinned</button><button class="small" id="mute" title="Notifications for this chat">${chatMutedNow(S.chan) ? '🔕 Muted' : '🔔'}</button>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel">⚙</button>' : (!preview() && S.leadOf.includes(chans.find(c => c.id === S.chan).group_id) ? '<button class="small" id="ch-desc" title="Edit the description">✏️ Description</button>' : '')}</div>
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
         <div id="plus-menu" class="plus-menu" hidden><button type="button" data-plus="file">📎 Attach a file</button><button type="button" data-plus="poll">📊 Create a poll</button></div>
@@ -1503,7 +1504,7 @@ function renderSide() {
     return `<div class="cat"><button class="cat-head" data-cat="${key}">${shut ? '›' : '⌄'} ${esc(label)}</button>
       ${list.filter(c => !shut || c.id === S.chan || C.unread[c.id]?.m).map(c => {
         const u = C.unread[c.id] || { n: 0, m: 0 }, on = c.id === S.chan && !C.listOnly;
-        return `<button class="ch ${on ? 'on' : ''} ${!on && u.n ? 'unread' : ''}" data-chan="${c.id}"><span class="hash">#</span>${esc(c.name)}${!on && u.m ? `<span class="badge">${u.m}</span>` : ''}</button>`;
+        return `<button class="ch ${on ? 'on' : ''} ${!on && u.n ? 'unread' : ''} ${chatMutedNow(c.id) ? 'muted' : ''}" data-chan="${c.id}"><span class="hash">#</span>${esc(c.name)}${chatMutedNow(c.id) ? ' 🔕' : ''}${!on && u.m ? `<span class="badge">${u.m}</span>` : ''}</button>`;
       }).join('')}</div>`;
   }).join('');
   const side = document.getElementById('side');
@@ -1823,7 +1824,7 @@ async function jumpTo(mid) {
 // ---------- Emoji: a bigger set, plus the lab's own pictures (one shared library; a picture becomes :name:) ----------
 const EMOJI_SETS = { 'Faces': '😀 😃 😄 😁 😆 😅 😂 🤣 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 🤗 🤭 🤔 🤨 😐 😑 😶 🙄 😏 😬 😌 😔 😴 🤤 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😨 😰 😢 😭 😱 😖 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 💀 🤡 👻 👽 🤖',
   'Hands and people': '👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ ✋ 🤚 🖐 🖖 👋 🤝 🙏 👏 🙌 👐 🤲 💪 ✍️ 🧠 👀 👂 👃 🤷 🙋 🙇 🤦',
-  'Hearts and symbols': '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ❣️ 💕 💖 💯 💢 💥 💫 💦 💤 ✨ ⭐ 🌟 🔥 ⚡ 🎉 🎊 🏆 🥇 ✅ ☑️ ✔️ ❌ ❎ ⚠️ ❓ ❗ ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔔 🔕 💡 📌 📍',
+  'Hearts and symbols': '❤️ 🫀 🧡 💛 💚 💙 💜 🖤 🤍 💔 ❣️ 💕 💖 💯 💢 💥 💫 💦 💤 ✨ ⭐ 🌟 🔥 ⚡ 🎉 🎊 🏆 🥇 ✅ ☑️ ✔️ ❌ ❎ ⚠️ ❓ ❗ ➕ ➖ ➡️ ⬅️ ⬆️ ⬇️ 🔔 🔕 💡 📌 📍',
   'Animals and food': '🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🙈 🙉 🙊 🐔 🐧 🐦 🦆 🦉 🐢 🐍 🐙 🐬 🐳 🦋 🐝 🌸 🌻 🌲 🍎 🍌 🍉 🍓 🍕 🍔 🍟 🌮 🍜 🍣 🍰 🍪 🍩 🍫 ☕ 🍵 🍺 🍷',
   'Things and places': '📎 📝 📅 📆 ⏰ ⌛ 📊 📈 📉 📚 📖 📄 📁 💻 🖥 📱 ⌨️ 🖱 🔬 🧪 🧬 🔭 💊 🩺 🧭 🎯 🎧 🎤 🎬 📷 🔑 🔒 🔓 ✉️ 📧 📞 🚀 ✈️ 🚗 🚲 🏠 🏫 🌍 ☀️ 🌧 ❄️ ⛅ 🌈' };
 function emojiDialog(onPick) {
@@ -1955,6 +1956,7 @@ function bindChat() {
   pm.onclick = (e) => { const b = e.target.closest('[data-plus]'); if (!b) return; pm.hidden = true; if (b.dataset.plus === 'file') fileIn.click(); else pollForm(); };
   document.addEventListener('click', () => { if (!pm.hidden) pm.hidden = true; }, { once: false });
   document.getElementById('pins').onclick = () => guard(pinsDialog);
+  document.getElementById('mute').onclick = () => guard(() => chatMuteDialog(S.chan));
   fileIn.onchange = () => { document.getElementById('m-filename').textContent = fileIn.files[0] ? '📎 ' + fileIn.files[0].name : ''; };
   // paste an image (screenshot, copied picture) straight into the message box, no upload dialog (Gap 2 Dec)
   ta.addEventListener('paste', (e) => {
@@ -2424,12 +2426,14 @@ const ICON_SVG = {
   sign: P('M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'),
   alert: P('M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0zM12 9v4M12 17h.01'),
   cal: '<rect x="3" y="4" width="18" height="18" rx="2"/>' + P('M16 2v4M8 2v4M3 10h18'),
+  bell: P('M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0'),
+  bellOff: P('M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7M10.3 21a1.94 1.94 0 0 0 3.4 0M2 2l20 20'),
   smile: '<circle cx="12" cy="12" r="10"/>' + P('M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01'),
 };
 const EMOJI_ICON = { '✅': 'check', '✓': 'check', '❌': 'x', '✕': 'x', '✖': 'x', '📎': 'clip', '📁': 'folder', '👑': 'crown', '👀': 'eye', '👁': 'eye', '🗂': 'layers',
   '✏': 'pencil', '⏳': 'clock', '⏰': 'clock', '🖼': 'image', '🗑': 'trash', '🛡': 'shield', '🔒': 'lock', '📝': 'doc', '👥': 'users', '👤': 'user', '⚙': 'sliders',
   '☑': 'tasks', '📰': 'news', '💬': 'chat', '📣': 'horn', '🌐': 'globe', '🌓': 'contrast', '📕': 'doc', '📘': 'doc', '📗': 'doc', '📙': 'doc', '🎬': 'film', '🎵': 'music',
-  '🗜': 'archive', '📄': 'file', '🔍': 'search', '⬆': 'up', '⬇': 'down', '🔗': 'link', '↩': 'reply', '🧵': 'thread', '✍': 'sign', '🟧': 'alert', '⚠': 'alert', '📅': 'cal', '😊': 'smile' };
+  '🗜': 'archive', '📄': 'file', '🔍': 'search', '⬆': 'up', '⬇': 'down', '🔗': 'link', '↩': 'reply', '🧵': 'thread', '✍': 'sign', '🟧': 'alert', '⚠': 'alert', '📅': 'cal', '😊': 'smile', '🔔': 'bell', '🔕': 'bellOff' };
 const EMO_RE = new RegExp('(' + Object.keys(EMOJI_ICON).join('|') + ')\\uFE0F?', 'g');
 const icoSvg = (n) => `<svg class="ico" viewBox="0 0 24 24" width="1.1em" height="1.1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_SVG[n]}</svg>`;
 // interface parts only: buttons, headings, chips, file icons, status cells. Messages, news and reactions are people's own words.
