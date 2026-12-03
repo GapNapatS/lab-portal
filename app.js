@@ -1426,7 +1426,7 @@ async function viewChat() {
   $view().innerHTML = `<div class="discord ${S.chatPane === 'chat' ? 'show-chat' : ''}">
     <aside class="side" id="side"></aside>
     <section class="pane">${S.chan ? `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button>
-        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b><span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages here aren't private. Use another app for private chats.</span><button class="small" id="pins" title="Pinned messages" style="margin-left:auto">📌 Pinned</button>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel">⚙</button>' : ''}</div>
+        <b># ${esc(chans.find(c => c.id === S.chan).name)}</b>${chans.find(c => c.id === S.chan).description ? `<span class="chan-desc">${esc(chans.find(c => c.id === S.chan).description)}</span>` : ''}<span class="dim">${(() => { const n = picks.filter(x => x.channel_id === S.chan).length; return n ? `<span class="chip">${n} picked ${n > 1 ? 'people' : 'person'}</span>` : scopeChip(chans.find(c => c.id === S.chan).group_id, L); })()}Messages here aren't private. Use another app for private chats.</span><button class="small" id="pins" title="Pinned messages" style="margin-left:auto">📌 Pinned</button>${isAdmin() ? '<button class="small" id="ch-edit" title="Edit channel">⚙</button>' : (!preview() && S.leadOf.includes(chans.find(c => c.id === S.chan).group_id) ? '<button class="small" id="ch-desc" title="Edit the description">✏️ Description</button>' : '')}</div>
       <div class="msgs2" id="msgs"></div>
       <div class="composer"><div id="mention-pop" class="mention-pop" hidden></div><div id="reply-bar"></div>
         <div id="plus-menu" class="plus-menu" hidden><button type="button" data-plus="file">📎 Attach a file</button><button type="button" data-plus="poll">📊 Create a poll</button></div>
@@ -1452,6 +1452,9 @@ async function viewChat() {
     .subscribe();
   if (!S.chan || C.listOnly) return;
   document.getElementById('back').onclick = () => { S.chatPane = 'list'; render(); };
+  const cdsc = document.getElementById('ch-desc'); if (cdsc) cdsc.onclick = () => { const ch = chans.find(c => c.id === S.chan);
+    dialog(`<h2>Description of # ${esc(ch.name)}</h2><label>What is this channel for?</label><textarea id="cd-text" maxlength="300" rows="3">${esc(ch.description || '')}</textarea><p><button class="primary" id="cd-save">Save</button></p>`);
+    document.getElementById('cd-save').onclick = () => guard(async () => { must(await sb.rpc('set_channel_description', { p_channel: ch.id, p_desc: document.getElementById('cd-text').value })); document.getElementById('dlg').close(); render(); }); };
   const ce = document.getElementById('ch-edit'); if (ce) ce.onclick = () => guard(() => channelForm(chans.find(c => c.id === S.chan)));
   const mine = must(await sb.from('channel_reads').select('last_read_at').eq('channel_id', S.chan));
   C.lastRead = mine[0]?.last_read_at || null;
@@ -1494,6 +1497,7 @@ async function channelForm(ch) {
   const picked = new Set(ch ? C.picks.filter(x => x.channel_id === ch.id).map(x => x.member_id) : []);
   const who = picked.size ? 'pick' : (ch?.group_id || '');
   dialog(`<h2>${ch ? 'Edit channel' : 'New channel'}</h2><label>Name</label><input id="c-name" maxlength="40" placeholder="e.g. RA" value="${esc(ch?.name || '')}">
+    <label>What is this channel for? (shown at the top of the channel)</label><textarea id="c-desc" maxlength="300" rows="2" placeholder="e.g. Day-to-day questions for research assistants">${esc(ch?.description || '')}</textarea>
     <label>Section in the sidebar</label><input id="c-cat" list="c-cats" maxlength="40" value="${esc(ch?.category || 'Lab')}"><datalist id="c-cats">${secs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
     <label>Who's in it (only they see it; admins see every channel)</label><select id="c-to"><option value="">Everyone in the lab</option>
       ${C.L.groups.map(g => `<option value="${g.id}" ${who === g.id ? 'selected' : ''}>Group: ${esc(g.name)}</option>`).join('')}
@@ -1506,7 +1510,7 @@ async function channelForm(ch) {
     const name = document.getElementById('c-name').value.trim(); if (!name) throw new Error('Name the channel.');
     const pick = to.value === 'pick', ids = pick ? [...document.querySelectorAll('.c-p:checked')].map(x => x.value) : [];
     if (pick && !ids.length) throw new Error('Pick at least one person.');
-    const rec = { name, category: document.getElementById('c-cat').value.trim() || 'Lab', group_id: pick ? null : (to.value || null) };
+    const rec = { name, category: document.getElementById('c-cat').value.trim() || 'Lab', group_id: pick ? null : (to.value || null), description: document.getElementById('c-desc').value.trim() || null };
     const id = ch ? (must(await sb.from('channels').update(rec).eq('id', ch.id)), ch.id) : must(await sb.from('channels').insert(rec).select('id').single()).id;
     must(await sb.from('channel_members').delete().eq('channel_id', id));
     if (ids.length) must(await sb.from('channel_members').insert(ids.map(m => ({ channel_id: id, member_id: m }))));
