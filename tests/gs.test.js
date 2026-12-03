@@ -80,7 +80,7 @@ test('GS9 a member cannot read or write another member\'s checklist; the admin c
   await refused(as(U.lead, 'select public.getting_started($1::uuid)', [U.m1]));     // a group lead is not an admin
   assert.equal(step(await gs(as, U.admin, U.m1), 'file').state, 'done');
   assert.equal((await as(U.m2, 'select 1 from public.onboarding_steps where member_id = $1', [U.m1])).length, 0);
-  assert.equal((await as(U.admin, 'select 1 from public.onboarding_steps where member_id = $1', [U.m1])).length, 1);
+  assert.equal((await as(U.admin, 'select 1 from public.onboarding_steps where member_id = $1', [U.m1])).length, 0);   // admins read progress through getting_started() only, never the table (the practice text stays private)
   await refused(as(U.m1, "insert into public.onboarding_steps (member_id, step, how) values ($1, 'hello', 'self')", [U.m1]));   // no direct writes
   await refused(as(U.m1, "update public.onboarding_steps set how = 'self' where member_id = $1", [U.m1]));
   await refused(as(U.m1, 'delete from public.onboarding_steps where member_id = $1', [U.m1]));
@@ -107,4 +107,23 @@ test('GS12 removing a member removes their checklist rows', () => withTx(async (
   await as(U.m1, "select public.mark_getting_started('file', 'self')");
   await root('delete from public.members where id = $1', [U.m1]);
   assert.equal((await root('select 1 from public.onboarding_steps where member_id = $1', [U.m1])).length, 0);
+}));
+
+test('GS13 the practice sentence is unreadable to an admin even by a direct table query', () => withTx(async ({ as }) => {
+  await as(U.m1, "select public.mark_getting_started('practice', 'self', 'my private sentence')");
+  assert.equal((await as(U.admin, 'select note from public.onboarding_steps')).length, 0);
+  assert.equal((await as(U.m1, 'select note from public.onboarding_steps'))[0].note, 'my private sentence');
+}));
+
+test('GS14 only the file step can be recorded as automatic; the other automatic ticks are computed, never claimed', () => withTx(async ({ as, refused }) => {
+  for (const k of ['profile', 'hello', 'practice', 'phone']) await refused(as(U.m1, `select public.mark_getting_started('${k}', 'auto', 'x')`));
+  await as(U.m1, "select public.mark_getting_started('file', 'auto')");
+}));
+
+test('GS15 forgetting a member (even keeping their submissions) clears checklist rows and the exemption', () => withTx(async ({ as, root }) => {
+  await as(U.m1, "select public.mark_getting_started('practice', 'self', 'hello there')");
+  await root('insert into private.onboarding_exempt (member_id) values ($1)', [U.m1]);
+  await root('select * from private.forget_member($1, true)', [U.m1]);
+  assert.equal((await root('select 1 from public.onboarding_steps where member_id = $1', [U.m1])).length, 0);
+  assert.equal((await root('select 1 from private.onboarding_exempt where member_id = $1', [U.m1])).length, 0);
 }));

@@ -89,3 +89,8 @@ test('F-GS3 the card sits on My tasks, the admin sees progress on the profile ca
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   for (const s of ['gsCard()', 'gsBind(box)', 'gsAdminBlock(id', 'id="pc-gs"', 'open-gs', 'gsFileOpened(path)']) assert.ok(app.includes(s), s);
 });
+
+test('F-GS4 the privacy notice says what the Getting-started checklist keeps and for how long', () => {
+  const p = fs.readFileSync(path.join(__dirname, '..', 'privacy.html'), 'utf8');
+  assert.equal((p.match(/Getting-started checklist/g) || []).length, 2);
+});
