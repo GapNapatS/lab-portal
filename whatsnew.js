@@ -2,6 +2,11 @@
 // Written for students in plain words. When a release changes something a member would notice, add an entry at the TOP with the release tag.
 const WN_SIGN = 'Written by AI, approved by Aj Gap.';
 const WHATS_NEW = [
+  { v: 'v1.0.0', date: '4 Dec 2026', items: [
+    'Version 1.0: the portal is open to the whole lab.',
+    'Notification bubbles now sit on the tab icons instead of over the words, and the News bubble clears once you mark a post as read.',
+    'You get a notification on your phone when a News post mentions you.',
+    'Lab leads can see their team’s task progress, and Aj Gap can preview exactly what a lead sees.'] },
   { v: 'v0.5.1', date: '4 Dec 2026', items: ['A “What’s new” list in the account menu shows what changed in each version. A red dot tells you when there is something new.'] },
   { v: 'v0.5.0', date: '4 Dec 2026', items: [
     'News posts can now mention people with @ and channels with #. Tap a name to see their profile, tap a channel to jump to it. If a post names you, you get a notification.',
