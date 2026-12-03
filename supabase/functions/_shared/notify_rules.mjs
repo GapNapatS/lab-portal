@@ -139,7 +139,7 @@ const TEMPLATES = {
   signature:      { title: 'Document waiting for your signature', approved: true },
   signature_nudge:{ title: 'Still waiting for your signature', approved: true },
   mention:        { title: 'You were mentioned in chat',       approved: true },
-  news_mention:   { title: 'You were mentioned in News',       approved: false },   // wording waits for Gap's OK: until then only Gap gets it
+  news_mention:   { title: 'You were mentioned in News',       approved: true },   // wording OK'd by Gap, 4 Dec 2026
   assigned:       { title: 'New task for you',                 approved: true },
   reminder:       { title: 'You have a task due tomorrow',  approved: true },
   late:           { title: 'A task is overdue',             approved: true },

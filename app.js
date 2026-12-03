@@ -27,7 +27,9 @@ const LABEL = { 'on-time': 'on time', late: 'late', missing: 'missing', pending:
 // "View as student" (admin): the screens act as a member of the chosen group; nothing can be saved.
 const preview = () => !!S.viewAs;
 const isAdmin = () => !preview() && S.me && S.me.role === 'admin';
-const isLead = () => !preview() && S.leadOf.length > 0;
+// groups I lead; in "View as a lead" (admin preview) the group the admin picked
+const leadGroups = () => preview() ? (S.viewAs.lead || []) : S.leadOf;
+const isLead = () => leadGroups().length > 0;
 const myGroupIds = (gm) => preview() ? S.viewAs.groups : gm.filter(r => r.member_id === S.user.id).map(r => r.group_id);
 const seesGroup = (gid) => !gid || !preview() || S.viewAs.groups.includes(gid);
 function must({ data, error }) { if (error) throw error; return data; }
@@ -115,7 +117,7 @@ function accountMenu() {
     menu.innerHTML = `<div class="acct-card">${av}<div><b>${esc(name)}</b><span>${esc(S.user.email)}</span></div></div>
       ${admin ? (preview() ? `<button class="menu-item" id="mv-exit"><span class="mi">🛡️</span>Back to admin view</button>`
         : `<div class="menu-item" style="cursor:default"><span class="mi">👀</span>View as student</div>
-           <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
+           <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}${groups.map(g => `<option value="lead:${g.id}">The lead of ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
       <button class="menu-item" id="open-settings"><span class="mi">⚙️</span>Settings</button>
       ${typeof gsHow === 'function' ? '<button class="menu-item" id="open-gs"><span class="mi">❓</span>How this works</button>' : ''}
       ${typeof wnShow === 'function' ? `<button class="menu-item" id="open-wn"><span class="mi">✨</span>What’s new ${typeof wnUnseen === 'function' && localStorage.getItem('wnSeen') !== wnLatest() ? '<i class="new-dot inline"></i>' : ''}</button>` : ''}
@@ -128,7 +130,8 @@ function accountMenu() {
     const gsb = document.getElementById('open-gs'); if (gsb) gsb.onclick = () => { close(); guard(gsHow); };
     const as = document.getElementById('mv-as');
     if (as) as.onchange = () => { if (!as.value) return; const g = groups.find(x => x.id === as.value);
-      S.viewAs = { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
+      const lg = as.value.startsWith('lead:') ? groups.find(x => x.id === as.value.slice(5)) : null;
+      S.viewAs = lg ? { groups: [lg.id], lead: [lg.id], label: 'the lead of ' + lg.name } : { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
       S.tab = 'tasks'; close(); initPeople(); render(); };
     const ex = document.getElementById('mv-exit'); if (ex) ex.onclick = () => { S.viewAs = null; close(); initPeople(); render(); };
     document.getElementById('bye').onclick = async () => { if (typeof notifyForgetDevice === 'function') await notifyForgetDevice(); await sb.auth.signOut(); S.user = S.me = null; S.viewAs = null; close(); signedOut(); };
@@ -170,7 +173,7 @@ function render() {
   const bar = document.getElementById('bar'); bar.hidden = false;
   bar.innerHTML = TABS.map(([k, ic, l]) => k === 'create'
     ? (canCreate() ? '<button class="create" id="create" aria-label="Create" title="Create">＋</button>' : '')
-    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" title="${l}" aria-label="${l}"><span class="ic">${ic}</span>${l}${S.bd?.[k] ? `<span class="tab-badge">${S.bd[k] > 99 ? '99+' : S.bd[k]}</span>` : ''}</button>`).join('');
+    : `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" title="${l}" aria-label="${l}"><span class="ic">${ic}${S.bd?.[k] ? `<span class="tab-badge">${S.bd[k] > 99 ? '99+' : S.bd[k]}</span>` : ''}</span>${l}</button>`).join('');
   refreshBadges();
   bar.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; S.compose = null; render(); scrollTo(0, 0); });
   if (canCreate()) document.getElementById('create').onclick = createChooser;
@@ -302,7 +305,7 @@ async function openSub(id) {
 }
 
 function taskForm(t, d, groups, people) {
-  const myGroups = isAdmin() ? groups : groups.filter(g => S.leadOf.includes(g.id));
+  const myGroups = isAdmin() ? groups : groups.filter(g => leadGroups().includes(g.id));
   const inMyGroups = new Set(d.gm.filter(r => myGroups.some(g => g.id === r.group_id)).map(r => r.member_id));
   const pickable = isAdmin() ? people : people.filter(m => inMyGroups.has(m.id));
   const tgSet = new Set(t ? d.tg.filter(r => r.task_id === t.id).map(r => r.group_id) : []);
@@ -392,7 +395,7 @@ function cardState(t, d) {
   const me = meId(), p = d.projects.find(x => x.id === t.project_id) || {}, s = d.stages.find(x => x.id === t.stage_id) || {};
   const ps = d.parts.filter(x => x.task_id === t.id), who = cardPeople(t, d);
   const mine = !!me && (t.owner_id === me || who.includes(me));
-  const reviewer = !!me && !mine && (p.owner_id === me || s.owner_id === me);
+  const reviewer = !mine && ((!!me && (p.owner_id === me || s.owner_id === me)) || !!(p.group_id && leadGroups().includes(p.group_id)));   // a group lead reviews her own group's cards (Gap, 4 Dec: Ploy sees her team's progress)
   const upcoming = ps.filter(x => new Date(x.deadline) > Date.now());
   const due = t.due_at || (upcoming[0] || ps[ps.length - 1] || {}).deadline || null;
   const subs = d.subs.filter(x => x.task_id === t.id);
@@ -411,7 +414,7 @@ function cardFace(t, d, p) {
   const c = cardState(t, d);
   const owner = t.owner_id ? (d.name[t.owner_id] || '?') : (c.who.length === 1 ? d.name[c.who[0]] : c.who.length ? c.who.length + ' people' : '');
   const when = c.k === 'checked' ? '✓ checked' : t.done_at ? '✅ done' : c.sent ? '⏳ sent' : c.due ? 'due ' + dayFmt(c.due) : 'no date';
-  const count = c.who.length > 1 && c.ps.length ? ` · ${c.sentBy.size}/${c.who.length} sent` : '';
+  const count = c.who.length >= 1 && c.ps.length ? ` · ${c.sentBy.size}/${c.who.length} sent` : '';
   return `<button class="pcard ${c.mine ? 'mine' : 'other'} ${c.k}" style="--pc:${esc(p.colour)}" data-card="${t.id}" data-i="${esc(initials(S.me?.name).slice(0, 1))}">
     <b>${esc(t.title)}</b><small>${esc(owner)} · <span class="nowrap">${when}</span>${count}${t.status === 'draft' ? ' · draft' : ''}</small>
     ${c.k === 'needs' ? `<span class="pflag">needs you · ${esc(c.why)}</span>` : ''}${c.k === 'late' ? '<span class="pflag late">overdue</span>' : ''}</button>`;
@@ -491,7 +494,7 @@ function studyStages(box, p, d) {
 async function openCard(id, d) {
   const t = d.tasks.find(x => x.id === id); if (!t) return;
   const p = d.projects.find(x => x.id === t.project_id), s = d.stages.find(x => x.id === t.stage_id) || {}, c = cardState(t, d);
-  const boss = isAdmin() || p.owner_id === meId();
+  const boss = isAdmin() || p.owner_id === meId() || !!(p.group_id && leadGroups().includes(p.group_id));
   const canDone = !preview() && (boss || (t.owner_id === meId() && !c.ps.length));   // a card with parts is finished by submitting; marking done with evidence is for cards without parts
   const assigned = c.who.includes(meId());
   const partRows = c.ps.map(pt => `<li><b>${esc(pt.title)}</b> · due ${fmt(pt.deadline)}${c.who.length ? ' · ' + c.who.map(m => {
@@ -756,7 +759,7 @@ async function lookups() {
   return { gname: Object.fromEntries(groups.map(g => [g.id, g.name])), groups, name: Object.fromEntries(names.map(n => [n.id, n.name])) };
 }
 // Where I may post: admin = whole lab + every group; lead = groups they lead.
-const targetSelect = (id, groups) => `<select id="${id}">${isAdmin() ? '<option value="">Lab (everyone)</option>' : ''}${groups.filter(g => isAdmin() || S.leadOf.includes(g.id)).map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>`;
+const targetSelect = (id, groups) => `<select id="${id}">${isAdmin() ? '<option value="">Lab (everyone)</option>' : ''}${groups.filter(g => isAdmin() || leadGroups().includes(g.id)).map(g => `<option value="${g.id}">Group: ${esc(g.name)}</option>`).join('')}</select>`;
 const scopeChip = (gid, L) => `<span class="chip">${gid ? esc(L.gname[gid] || 'group') : 'Lab'}</span>`;
 const safeExt = (n) => ((/\.[A-Za-z0-9]{1,6}$/.exec(n) || [''])[0]).toLowerCase();
 async function download(bucket, path, name) {
@@ -896,7 +899,7 @@ async function viewNews() {
   $view().querySelectorAll('[data-read]').forEach(b => b.onclick = () => guard(async () => {
     const id = b.dataset.read;
     if (b.classList.contains('on')) must(await sb.from('announcement_reads').delete().eq('announcement_id', id).eq('member_id', S.user.id));
-    else { must(await sb.from('announcement_reads').insert({ announcement_id: id })); sb.rpc('mark_seen', { ids: [id] }).then(() => {}, () => {}); }
+    else { must(await sb.from('announcement_reads').insert({ announcement_id: id })); sb.rpc('mark_seen', { ids: [id] }).then(() => refreshBadges(), () => {}); }
     render();
   }));
   $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
@@ -928,7 +931,7 @@ async function viewNews() {
 function watchSeen() {
   const timers = new Map(), queue = new Set();
   let flushT = null;
-  const flush = () => { flushT = null; const ids = [...queue]; queue.clear(); if (ids.length) sb.rpc('mark_seen', { ids }).then(() => {}, () => {}); };
+  const flush = () => { flushT = null; const ids = [...queue]; queue.clear(); if (ids.length) sb.rpc('mark_seen', { ids }).then(() => refreshBadges(), () => {}); };
   S.obs = new IntersectionObserver((entries) => entries.forEach(e => {
     const id = e.target.dataset.post;
     // 60% of the post, or 60% of the screen for a post taller than the screen (the plain 0.6 threshold can never be met by a tall post)
@@ -1130,8 +1133,8 @@ async function viewFiles() {
   const fo = fo0.filter(f => !dead(f.id)), fi = fi0.filter(f => !f.deleted_at && !dead(f.folder_id));
   const trashFo = fo0.filter(f => f.deleted_at && !dead(f.parent_id)), trashFi = fi0.filter(f => f.deleted_at && !dead(f.folder_id));
   S.fsel = new Set(); S.thumbs = S.thumbs || {};
-  const canEdit = (gid) => isAdmin() || (gid && S.leadOf.includes(gid));
-  const anyEdit = isAdmin() || S.leadOf.length > 0;
+  const canEdit = (gid) => isAdmin() || (gid && leadGroups().includes(gid));
+  const anyEdit = isAdmin() || leadGroups().length > 0;
   const dname = (gid) => gid ? (L.gname[gid] || 'Group') : 'Lab';
   const pathOf = (fid) => { const out = []; let f = byId.get(fid); while (f) { out.unshift(f); f = byId.get(f.parent_id); } return out; };
   const nameOf = (kind, x) => kind === 'folder' ? x.name : x.title;
@@ -2327,7 +2330,7 @@ async function refreshBadges() {
     if (JSON.stringify(bd) !== JSON.stringify(S.bd)) {
       S.bd = bd;
       document.querySelectorAll('#bar [data-tab]').forEach(b => { b.querySelector('.tab-badge')?.remove(); const n = bd[b.dataset.tab];
-        if (n) b.insertAdjacentHTML('beforeend', `<span class="tab-badge">${n > 99 ? '99+' : n}</span>`); });
+        if (n) (b.querySelector('.ic') || b).insertAdjacentHTML('beforeend', `<span class="tab-badge">${n > 99 ? '99+' : n}</span>`); });
     }
   } catch (e) { /* badges are a nicety; never break the page */ }
 }
