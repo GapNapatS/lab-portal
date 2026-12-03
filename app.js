@@ -1893,7 +1893,7 @@ function bindChat() {
 // The PDF is stamped in the admin's browser (pdf.js draws the page, pdf-lib places the signature image); nothing leaves Supabase.
 const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
 async function pdfTools() {
-  await Promise.all([loadScript('vendor/pdf-3.11.174.min.js'), loadScript('vendor/pdf-lib-1.17.1.min.js')]);
+  await Promise.all([loadScript('vendor/pdf-3.11.174.min.js'), loadScript('vendor/pdf-lib-1.17.1.min.js'), loadScript('vendor/fontkit-1.1.1.umd.min.js'), loadScript('fillsign.js?v=m7h')]);
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker-3.11.174.min.js';
 }
 const SIGCHIP = { pending: '⏳ waiting for Gap', signed: '✅ signed', declined: '✖ declined' };
@@ -1902,11 +1902,11 @@ async function sigPanel() {
   const rows = must(await sb.from('signature_requests').select('*').order('created_at', { ascending: false }));
   if (my !== S.seq) return;
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
-  const mineRows = rows.filter(r => r.requester_id === S.user.id), waiting = rows.filter(r => r.status === 'pending' && r.requester_id !== S.user.id);
+  const mineRows = rows.filter(r => r.requester_id === S.user.id && !(isAdmin() && r.status === 'pending')), waiting = rows.filter(r => r.status === 'pending' && (r.requester_id !== S.user.id || isAdmin()));
   const line = (r, admin) => `<li class="sig-row"><b>${esc(r.title)}</b> <span class="chip">${SIGCHIP[r.status]}</span>${admin ? ` <span class="dim">from ${esc(names[r.requester_id] || '?')}</span>` : ''}
     <span class="dim"> · ${fmt(r.created_at)}</span>${r.note ? `<br><span class="dim">${esc(r.note)}</span>` : ''}${r.reply ? `<br><i>Reply: ${esc(r.reply)}</i>` : ''}
     <span class="row" style="flex:0;gap:6px;margin-top:4px">
-      ${admin && r.status === 'pending' ? `<button class="small primary" data-sg-sign="${r.id}">Open and sign</button><button class="small" data-sg-no="${r.id}">Decline</button>` : ''}
+      ${admin && r.status === 'pending' ? `<button class="small primary" data-sg-sign="${r.id}">Open, fill and sign</button><button class="small" data-sg-no="${r.id}">Decline</button>` : ''}
       ${!admin && r.status === 'signed' ? `<button class="small primary" data-sg-get="${r.id}">⬇ Download signed copy</button>` : ''}
       ${!admin && r.status !== 'signed' ? `<button class="small" data-sg-del="${r.id}">${r.status === 'pending' ? 'Withdraw' : 'Clear'}</button>` : ''}
       ${admin || r.status === 'signed' ? '' : `<button class="small" data-sg-orig="${r.id}">View what I sent</button>`}</span></li>`;
@@ -1995,46 +1995,131 @@ async function sigImage() {
   const r = await fetch(data.signedUrl); if (!r.ok) return null;
   return (S.sigImg = await r.arrayBuffer());
 }
-// place the signature: pick the page, tap where it goes, size it, stamp and send back
+// Fill & Sign (Gap, 3 Dec 2026, row 12b): the admin opens a request and fills the PDF like Adobe Acrobat's Fill & Sign: text, date, ✓ ✗ ● ─, signature;
+// click a tool, click the page to place it; drag to move; size buttons or the corner handle; duplicate, delete, undo; every page scrolls in one list.
+// Saving flattens everything onto a copy (fillsign.js); the original upload is kept. Fonts: Sarabun (OFL) so Thai forms work too.
 async function sigSign(r, names) {
-  const img = await sigImage();
-  if (!img) { flash('Draw your signature first.'); return sigPad(); }
   await pdfTools();
+  const FSg = window.FillSign;
+  if (!FSg) throw new Error('The editor file did not load. Reload the page.');
+  const img = await sigImage().catch(() => null);
   const u = must(await sb.storage.from('signatures').createSignedUrl(r.file_path, 300)).signedUrl;
   const resp = await fetch(u); if (!resp.ok) throw new Error('Could not download the file (' + resp.status + ').');
   const bytes = new Uint8Array(await resp.arrayBuffer());
-  if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be signed. Decline it and ask the sender to send a real PDF.');
+  if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be filled or signed. Decline it and ask the sender to send a real PDF.');
   const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false }).promise;
-  const imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' }));
-  const st = { page: 1, cx: 0.7, cy: 0.85, w: 0.25 };
-  dialog(`<h2>Sign: ${esc(r.title)}</h2><p class="dim">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}<br>Tap the page where your signature goes. Drag to adjust.</p>
-    <p class="row" style="flex:0;align-items:center"><button class="small" id="sg-prev">‹</button><span id="sg-pg"></span><button class="small" id="sg-next">›</button>
-      <label style="margin:0 0 0 12px">Size <input type="range" id="sg-size" min="8" max="60" value="25" style="width:120px"></label></p>
-    <div id="sg-wrap" style="position:relative;width:100%;max-width:640px;touch-action:none;border:1px solid var(--line)"><canvas id="sg-cv" style="width:100%;display:block"></canvas>
-      <img id="sg-ov" src="${imgUrl}" alt="" style="position:absolute;transform:translate(-50%,-50%);pointer-events:none;mix-blend-mode:multiply"></div>
-    <p class="row" style="flex:0"><button class="primary" id="sg-do">Sign and send back</button></p>`);
-  const cv = document.getElementById('sg-cv'), wrap = document.getElementById('sg-wrap'), ov = document.getElementById('sg-ov');
-  const place = () => { ov.style.left = st.cx * 100 + '%'; ov.style.top = st.cy * 100 + '%'; ov.style.width = st.w * 100 + '%'; };
-  const draw = async () => { const pg = await pdf.getPage(st.page), vp = pg.getViewport({ scale: 1.5 }); cv.width = vp.width; cv.height = vp.height;
-    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; document.getElementById('sg-pg').textContent = `Page ${st.page} of ${pdf.numPages}`; place(); };
-  const move = (e) => { const b = wrap.getBoundingClientRect(); st.cx = Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); st.cy = Math.min(1, Math.max(0, (e.clientY - b.top) / b.height)); place(); };
-  let drag = false; wrap.onpointerdown = (e) => { drag = true; wrap.setPointerCapture(e.pointerId); move(e); }; wrap.onpointermove = (e) => { if (drag) move(e); }; wrap.onpointerup = () => { drag = false; };
-  document.getElementById('sg-size').oninput = (e) => { st.w = +e.target.value / 100; place(); };
-  document.getElementById('sg-prev').onclick = () => { if (st.page > 1) { st.page--; guard(draw); } };
-  document.getElementById('sg-next').onclick = () => { if (st.page < pdf.numPages) { st.page++; guard(draw); } };
-  await draw();
-  document.getElementById('sg-do').onclick = () => guard(async () => {
-    const btn = document.getElementById('sg-do'); btn.disabled = true; btn.textContent = 'Signing…';
+  const imgUrl = img ? URL.createObjectURL(new Blob([img], { type: 'image/png' })) : null;
+  const TOOLS = [['select', '➤', 'Select and move'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Check'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot'], ['line', '─', 'Line (strike out or underline)'], ['sig', '✍', img ? 'My signature' : 'Draw your signature first (Signatures > My signature image)']];
+  let justPlaced = false, items = [], sel = -1, tool = 'select', dfmt = 'en', dirty = false;
+  const hist = FSg.history(100), last = { text: .022, check: .028, cross: .028, dot: .02, line: .14, sig: .22 }, pageEls = [];
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), SVGNS = 'http://www.w3.org/2000/svg';
+  const shapeSvg = (it) => { const sh = FSg.SHAPES[it.t], st = sh.stroke || 0, el = document.createElementNS(SVGNS, 'svg'); el.setAttribute('viewBox', '-0.5 -0.5 1 1'); el.setAttribute('class', 'fs-svg');
+    if (sh.circle) { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('r', sh.circle); c.setAttribute('fill', 'currentColor'); el.appendChild(c); }
+    for (const [a, b] of sh.lines || []) { const l = document.createElementNS(SVGNS, 'line'); [['x1', a[0]], ['y1', a[1]], ['x2', b[0]], ['y2', b[1]]].forEach(([k, v]) => l.setAttribute(k, v));
+      l.setAttribute('stroke', 'currentColor'); l.setAttribute('stroke-width', st); l.setAttribute('stroke-linecap', 'round'); el.appendChild(l); }
+    return el; };
+  dialog(`<div class="fs"><h2 class="fs-h">Fill and sign: ${esc(r.title)}</h2><p class="dim fs-from">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}</p>
+    <div class="fs-bar" id="fs-bar"><span id="fs-tools" class="row" style="flex:0;gap:4px"></span>
+      <select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
+      <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
+      <span id="fs-selbar" class="row" style="flex:0;gap:4px" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑</button></span></div>
+    <p class="dim fs-hint" id="fs-hint"></p>
+    <div class="fs-pages" id="fs-pages"></div>
+    <p class="row" style="flex:0"><button class="primary" id="fs-save">Save and send back</button></p></div>`);
+  const dlg = document.getElementById('dlg'), pagesBox = document.getElementById('fs-pages'), $q = (id) => document.getElementById(id);
+  let escAt = 0;
+  const onCancel = (e) => { if (Date.now() - escAt < 400) e.preventDefault(); };   // an Esc that only ended typing in a text box
+  dlg.addEventListener('cancel', onCancel);
+  const cleanup = () => { dlg.removeEventListener('cancel', onCancel); dlg.removeEventListener('close', onClose); document.removeEventListener('keydown', onKey, true); if (imgUrl) URL.revokeObjectURL(imgUrl); };
+  // however the dialog closes (Close button, Esc, backdrop), unsaved work gets one question, and answering No brings the editor back untouched
+  const onClose = () => { if (dirty && !confirm('Close without saving what you filled in?')) { dlg.showModal(); return; } cleanup(); };
+  dlg.addEventListener('close', onClose);
+  const hints = { select: 'Pick a tool above, then click the page to place it. Click an item to select it; drag it to move it.', text: 'Click where the text goes, then type. Thai works too.', date: 'Click where the date goes. You can edit it after.',
+    check: 'Click to place a check mark.', cross: 'Click to place a cross.', dot: 'Click to place a dot (for round boxes).', line: 'Click to place a line; stretch it with the corner handle.', sig: 'Click where your signature goes.' };
+  const toolBtns = $q('fs-tools');
+  TOOLS.forEach(([k, ic, tip]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic; b.title = tip; b.setAttribute('aria-label', tip);
+    if (k === 'sig' && !img) b.disabled = true; b.onclick = () => setTool(tool === k && k !== 'select' ? 'select' : k); toolBtns.appendChild(b); });
+  const setTool = (k) => { tool = k; toolBtns.querySelectorAll('.fs-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k)); pagesBox.classList.toggle('placing', k !== 'select'); $q('fs-hint').textContent = hints[k]; };
+  const touch = () => { dirty = true; };
+  const snap = () => { hist.push(items); touch(); };
+  const setSel = (i) => { sel = i; pagesBox.querySelectorAll('.fs-it').forEach(e => e.classList.toggle('sel', +e.dataset.i === i)); $q('fs-selbar').hidden = i < 0; };
+
+  // page overlays: one element per item, positioned in % of its page so it stays put at any width; text size via container units
+  const paintPage = (pi) => { const ov = pageEls[pi].ov; ov.textContent = '';
+    items.forEach((it, i) => { if (it.p !== pi) return;
+      const el = document.createElement('div'); el.className = 'fs-it fs-' + it.t + (i === sel ? ' sel' : ''); el.dataset.i = i; el.style.left = it.x * 100 + '%'; el.style.top = it.y * 100 + '%';
+      if (it.t === 'text') {
+        const ta = document.createElement('textarea'); ta.value = it.s; ta.spellcheck = false; ta.wrap = 'off'; ta.className = 'fs-ta'; el.style.fontSize = `calc(${it.fs} * 100cqw)`;
+        const fit = () => { const ls = ta.value.split('\n'); ta.rows = ls.length; ta.cols = Math.max(2, ...ls.map(l => l.length)) + 1; };
+        fit(); ta.oninput = () => { it.s = ta.value; fit(); touch(); }; ta.onfocus = () => { setSel(i); snapOnce = true; };
+        let snapOnce = false; ta.onkeydown = (e) => { if (snapOnce && e.key.length === 1) { snap(); snapOnce = false; } };
+        ta.onblur = () => { if (!ta.value.trim()) { const k = items.indexOf(it); if (k >= 0) { items.splice(k, 1); setSel(-1); paintPage(pi); } } };
+        const grip = document.createElement('span'); grip.className = 'fs-grip'; grip.textContent = '✥'; grip.title = 'Drag to move';
+        el.append(grip, ta); grip.onpointerdown = (e) => startDrag(e, it, el, pi);
+        el.onpointerdown = (e) => { if (e.target === el) startDrag(e, it, el, pi); };
+      } else {
+        el.style.width = it.w * 100 + '%'; el.style.transform = 'translate(-50%,-50%)';
+        if (it.t === 'sig') { const im = document.createElement('img'); im.src = imgUrl; im.alt = 'signature'; im.draggable = false; el.appendChild(im); } else { el.appendChild(shapeSvg(it)); }
+        if (it.t === 'line') el.style.height = '0';
+        const h = document.createElement('span'); h.className = 'fs-handle'; h.title = 'Drag to resize'; el.appendChild(h);
+        h.onpointerdown = (e) => startResize(e, it, el, pi); el.onpointerdown = (e) => { if (e.target !== h) startDrag(e, it, el, pi); };
+      }
+      ov.appendChild(el); }); };
+  const repaint = () => pageEls.forEach((_, pi) => paintPage(pi));
+  const startDrag = (e, it, el, pi) => { e.stopPropagation(); if (tool !== 'select') setTool('select'); setSel(items.indexOf(it)); e.preventDefault();
+    const pg = pageEls[pi].wrap.getBoundingClientRect(), x0 = it.x, y0 = it.y, px = e.clientX, py = e.clientY; let moved = false; el.setPointerCapture(e.pointerId);
+    el.onpointermove = (ev) => { const dx = (ev.clientX - px) / pg.width, dy = (ev.clientY - py) / pg.height; if (!moved && Math.abs(dx * pg.width) + Math.abs(dy * pg.height) > 3) { moved = true; hist.push(items.map(o => o === it ? { ...o, x: x0, y: y0 } : o)); touch(); }
+      if (moved) { it.x = clamp(x0 + dx, 0, 1); it.y = clamp(y0 + dy, 0, 1); el.style.left = it.x * 100 + '%'; el.style.top = it.y * 100 + '%'; } };
+    el.onpointerup = () => { el.onpointermove = el.onpointerup = null; if (it.t === 'text' && !moved) el.querySelector('textarea').focus(); }; };
+  const startResize = (e, it, el, pi) => { e.stopPropagation(); e.preventDefault(); setSel(items.indexOf(it)); const pg = pageEls[pi].wrap.getBoundingClientRect(), w0 = it.w, px = e.clientX; let moved = false; e.target.setPointerCapture(e.pointerId);
+    e.target.onpointermove = (ev) => { if (!moved) { moved = true; hist.push(items.map(o => o === it ? { ...o, w: w0 } : o)); touch(); } it.w = clamp(w0 + 2 * (ev.clientX - px) / pg.width, 0.01, 0.9); last[it.t] = it.w; el.style.width = it.w * 100 + '%'; };
+    e.target.onpointerup = () => { e.target.onpointermove = e.target.onpointerup = null; }; };
+  const place = (pi, e) => { const pg = pageEls[pi].wrap.getBoundingClientRect(), fx = clamp((e.clientX - pg.left) / pg.width, 0, 1), fy = clamp((e.clientY - pg.top) / pg.height, 0, 1);
+    snap(); let it; justPlaced = true; setTimeout(() => { justPlaced = false; }, 500);
+    if (tool === 'text' || tool === 'date') { const fs = last.text; it = { t: 'text', p: pi, x: fx, y: clamp(fy - 0.6 * fs * pg.width / pg.height, 0, 1), fs, s: tool === 'date' ? FSg.formatDate(new Date(), dfmt) : '', date: tool === 'date' }; }
+    else it = { t: tool, p: pi, x: fx, y: fy, w: last[tool] };
+    items.push(it); const was = tool; setTool('select'); setSel(items.length - 1); paintPage(pi);
+    if (it.t === 'text' && !it.s) pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); else if (was === 'date') pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); };
+  const resizeSel = (f) => { const it = items[sel]; if (!it) return; snap(); if (it.t === 'text') { it.fs = clamp(it.fs * f, 0.008, 0.12); last.text = it.fs; } else { it.w = clamp(it.w * f, 0.01, 0.9); last[it.t] = it.w; } paintPage(it.p); };
+  const dupSel = () => { const it = items[sel]; if (!it) return; snap(); const c = { ...it, x: clamp(it.x + 0.02, 0, 1), y: clamp(it.y + 0.02, 0, 1) }; items.push(c); setSel(items.length - 1); paintPage(it.p); };
+  const delSel = () => { const it = items[sel]; if (!it) return; snap(); items.splice(sel, 1); setSel(-1); paintPage(it.p); };
+  const undo = () => { const b = hist.undo(); if (!b) return; items = b; setSel(-1); repaint(); };
+  $q('fs-sm').onclick = () => resizeSel(1 / 1.12); $q('fs-lg').onclick = () => resizeSel(1.12); $q('fs-dup').onclick = dupSel; $q('fs-del').onclick = delSel; $q('fs-undo').onclick = undo;
+  $q('fs-dfmt').onchange = (e) => { dfmt = e.target.value; const it = items[sel]; if (it && it.date) { snap(); it.s = FSg.formatDate(new Date(), dfmt); paintPage(it.p); } };
+  function onKey(e) { if (!dlg.open || !document.getElementById('fs-pages')) return; const typing = e.target && e.target.tagName === 'TEXTAREA';
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); undo(); }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd' && !typing) { e.preventDefault(); dupSel(); }
+    else if ((e.key === 'Delete' || e.key === 'Backspace') && !typing && sel >= 0) { e.preventDefault(); delSel(); }
+    else if (e.key === 'Escape' && typing) { escAt = Date.now(); e.preventDefault(); e.target.blur(); } }
+  document.addEventListener('keydown', onKey, true);
+
+  // build the pages (canvas first, items on top), then draw them one after the other so the first page shows quickly
+  for (let n = 1; n <= pdf.numPages; n++) { const wrap = document.createElement('div'); wrap.className = 'fs-pg'; const cv = document.createElement('canvas'), ov = document.createElement('div'); ov.className = 'fs-ov';
+    const lab = document.createElement('div'); lab.className = 'fs-lab dim'; lab.textContent = `Page ${n} of ${pdf.numPages}`; wrap.append(cv, ov); pagesBox.append(lab, wrap); const pi = n - 1; pageEls.push({ wrap, ov, cv });
+    wrap.onpointerdown = (e) => { if (e.target.closest('.fs-it')) return; if (tool === 'select') { setSel(-1); if (document.activeElement) document.activeElement.blur(); return; } place(pi, e); }; }
+  // placing: a real click would move focus away from the new text box a moment later, so stop that default
+  pagesBox.addEventListener('mousedown', (e) => { if ((tool !== 'select' || justPlaced) && !e.target.closest('.fs-it')) e.preventDefault(); });
+  setTool('select'); setSel(-1);
+  for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1.6 }), { cv } = pageEls[n - 1]; cv.width = vp.width; cv.height = vp.height; cv.style.aspectRatio = vp.width + ' / ' + vp.height;
+    await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; if (!dlg.open) return; }
+
+  $q('fs-save').onclick = () => guard(async () => {
+    const btn = $q('fs-save'); const real = items.filter(i => i.t !== 'text' || /\S/.test(i.s));
+    if (!real.length && !confirm('Nothing has been placed on the PDF. Send it back unchanged?')) return;
+    btn.disabled = true; btn.textContent = 'Saving…';
     try {
-      const { PDFDocument } = window.PDFLib, doc = await PDFDocument.load(bytes, { ignoreEncryption: true }), png = await doc.embedPng(img), page = doc.getPage(st.page - 1);
-      const { width: W, height: H } = page.getSize(), w = st.w * W, h = w * png.height / png.width;
-      page.drawImage(png, { x: st.cx * W - w / 2, y: H - st.cy * H - h / 2, width: w, height: h });
-      const out = await doc.save(), path = `${r.requester_id}/${r.id}/signed.pdf`;
+      const fontBytes = new Uint8Array(await (await fetch('vendor/Sarabun-Regular.ttf')).arrayBuffer());
+      await document.fonts.load('20px Sarabun', 'ก');
+      const raster = async (ln, size, drop) => { const K = 4, c = document.createElement('canvas'), x = c.getContext('2d'); x.font = `${size * K}px Sarabun`;
+        const w = x.measureText(ln).width; c.width = Math.ceil(w) + 4; const padPx = Math.ceil(0.5 * size * K); c.height = Math.ceil(FSg.LINE * size * K) + padPx; x.font = `${size * K}px Sarabun`; x.fillStyle = '#0d0d1a'; x.textBaseline = 'alphabetic';
+        x.fillText(ln, 0, drop * size * K + padPx);
+        const png = new Uint8Array(await (await new Promise(ok => c.toBlob(ok, 'image/png'))).arrayBuffer()); return { png, w: c.width / K, pad: padPx / K }; };
+      const out = await FSg.stamp(window.PDFLib, window.fontkit, bytes, real, { fontBytes, raster, sigBytes: img ? new Uint8Array(img) : null }), path = `${r.requester_id}/${r.id}/signed.pdf`;
       await sb.storage.from('signatures').remove([path]);
       must(await sb.storage.from('signatures').upload(path, new Blob([out], { type: 'application/pdf' }), { contentType: 'application/pdf' }));
       must(await sb.from('signature_requests').update({ status: 'signed', signed_path: path, signed_name: r.file_name.replace(/\.pdf$/i, '') + ' (signed).pdf', signed_at: new Date().toISOString() }).eq('id', r.id));
-      URL.revokeObjectURL(imgUrl); document.getElementById('dlg').close(); flash('Signed and sent back ✅'); render();
-    } finally { btn.disabled = false; btn.textContent = 'Sign and send back'; }
+      dirty = false; dlg.close(); flash('Filled, signed and sent back ✅'); render();
+    } finally { btn.disabled = false; btn.textContent = 'Save and send back'; }
   });
 }
 
