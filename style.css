@@ -494,3 +494,18 @@ dialog:has(.fs){width:min(1000px,98vw);max-width:98vw}
 .fs-handle{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #fff;cursor:nwse-resize;display:none;touch-action:none}
 .fs-it.sel .fs-handle{display:block}
 button.danger{color:var(--miss)}
+
+/* Row 15b: bell list + push banner */
+.bell-wrap{position:relative;display:inline-block;margin-right:6px}
+.bell-btn{position:relative;border:0;background:none;font-size:1.25rem;line-height:1;padding:6px 8px;border-radius:999px;color:var(--ink);cursor:pointer}
+.bell-badge{position:absolute;top:0;right:0;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#d92d20;color:#fff;font-size:.66rem;font-weight:700;line-height:17px;text-align:center;box-sizing:border-box}
+.bell-menu{position:absolute;right:0;top:calc(100% + 8px);width:min(360px,94vw);max-height:70vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.22);padding:10px;z-index:9}
+.bell-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.bell-push{margin:6px 0}
+.bell-list{list-style:none;margin:0;padding:0}
+.bell-item{display:flex;gap:10px;width:100%;text-align:left;border:0;background:none;padding:8px;border-radius:10px;color:var(--ink);cursor:pointer}
+.bell-item:hover{background:var(--hover,rgba(127,127,127,.12))}
+.bell-item.unread{background:rgba(10,92,255,.10)}
+.bell-item .bi{font-size:1.2rem}
+.bell-foot{margin:8px 0 0;text-align:right}
+header:has(.bell-menu:not([hidden])){z-index:10}

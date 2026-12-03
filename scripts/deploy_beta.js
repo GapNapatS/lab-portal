@@ -12,7 +12,8 @@ const sha = git(['rev-parse', '--short', 'HEAD']).toString().trim();
 const names = L.siteFiles(git(['ls-files']).toString().trim().split('\n'));
 const text = {}, bin = {};
 for (const f of names) { const b = git(['show', 'HEAD:' + f]); (/\.(html|js|css|webmanifest|json)$/.test(f) ? text : bin)[f] = /\.(html|js|css|webmanifest|json)$/.test(f) ? b.toString('utf8') : b; }
-const out = L.toBeta(text, { ref: BETA_REF, anonKey, label: 'BETA ' + sha });
+let vapidKey = ''; try { vapidKey = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.lab-portal', 'beta-vapid.json'), 'utf8')).publicKey || ''; } catch { console.log('Note: no ~/.lab-portal/beta-vapid.json yet: the beta site will have no phone-notification button (run scripts/setup_push.js).'); }
+const out = L.toBeta(text, { ref: BETA_REF, anonKey, vapidKey, label: 'BETA ' + sha });
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lab-beta-'));
 for (const [f, c] of Object.entries({ ...out, ...bin })) {
   const dest = path.join(dir, f); fs.mkdirSync(path.dirname(dest), { recursive: true });

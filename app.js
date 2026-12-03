@@ -67,6 +67,7 @@ async function start(user) {
   initPeople();
   render();
   startPresence();
+  if (typeof notifyInit === 'function') { await notifyInit(); if (NOTE.pending) { const t = NOTE.pending; NOTE.pending = null; notifyGo(t); } }
 }
 // ---------- account menu (drop-down card under the avatar; Sign out is always last) ----------
 function themePref() { try { return localStorage.getItem('theme') || 'system'; } catch { return 'system'; } }
@@ -99,7 +100,7 @@ function accountMenu() {
       S.viewAs = { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
       S.tab = 'tasks'; close(); initPeople(); render(); };
     const ex = document.getElementById('mv-exit'); if (ex) ex.onclick = () => { S.viewAs = null; close(); initPeople(); render(); };
-    document.getElementById('bye').onclick = async () => { await sb.auth.signOut(); S.user = S.me = null; S.viewAs = null; close(); signedOut(); };
+    document.getElementById('bye').onclick = async () => { if (typeof notifyForgetDevice === 'function') await notifyForgetDevice(); await sb.auth.signOut(); S.user = S.me = null; S.viewAs = null; close(); signedOut(); };
   };
   btn.onclick = (e) => { e.stopPropagation(); if (!menu.hidden) return close(); menu.hidden = false; btn.setAttribute('aria-expanded', 'true'); guard(fill); };
   menu.onclick = (e) => e.stopPropagation();
@@ -217,6 +218,7 @@ function partBlock(t, p, subs, names) {
       <span class="dim">due ${fmt(p.deadline)} · <span class="s-${st}">${ICON[st]} ${latest ? 'submitted ' + LABEL[st] : LABEL[st]}</span></span></div>
     ${mineSubs.length ? `<ul class="list">${mineSubs.map((s, i) => `<li>${i === 0 ? '<b>Latest</b>' : 'Earlier'} · ${fmt(s.submitted_at)} · ${subLink(s)}</li>`).join('')}</ul>` : ''}
     ${others.length ? `<p class="dim" style="margin:8px 0 0">Your group:</p><ul class="list">${others.map(s => `<li>${esc(names[s.member_id] || '?')} · ${fmt(s.submitted_at)} · ${subLink(s)}</li>`).join('')}</ul>` : ''}
+    ${can && !preview() ? `<p style="margin:6px 0 0"><button class="small" data-move="${p.id}" data-dl="${esc(p.deadline)}">📅 Ask to move this deadline</button></p>` : ''}
     ${can ? `<details style="margin-top:8px"><summary>${latest ? 'Submit a new version' : 'Submit'}</summary>
       <label>Text (optional if you attach a file)</label><textarea data-text="${p.id}"></textarea>
       <label>File (up to 20 MB; bigger files: paste a Drive link in the text box)</label><input type="file" data-file="${p.id}">
@@ -296,6 +298,7 @@ function taskForm(t, d, groups, people) {
     if (!rec.title) throw new Error('Give the task a title.');
     const rows = [...document.querySelectorAll('.part-row')].map(r => ({ id: r.dataset.pid || null, title: r.querySelector('.p-title').value.trim(), dl: r.querySelector('.p-dl').value }));
     if (!rows.length) throw new Error('Add at least one part with a deadline.');
+    if (typeof weekendOk === 'function' && !weekendOk(rows.filter(r => r.dl && !((parts || []).find(x => x.id === r.id && toLocalInput(x.deadline) === r.dl))).map(r => r.dl))) return;   // weekend deadline: "are you sure?" (only for new or changed dates)
     if (rows.some(r => !r.title || !r.dl)) throw new Error('Every part needs a name and a deadline.');
     const gs = [...document.querySelectorAll('.f-g:checked')].map(c => c.value), ms = [...document.querySelectorAll('.f-m:checked')].map(c => c.value);
     if (!rec.assign_all && !gs.length && !ms.length && rec.status !== 'draft') throw new Error('Pick who the task is for (or keep it as a draft).');
@@ -534,6 +537,7 @@ function cardForm(t, d, p, stageId, col) {
     const rec = { title: v('cf-title'), stage_id: v('cf-stage'), col: p.kind === 'course' ? v('cf-col') : null, owner_id: v('cf-owner') || null,
       due_at: v('cf-due') ? endOfDay(v('cf-due')) : null, status: v('cf-status') };
     if (!rec.title) throw new Error('Give the card a title.');
+    if (typeof weekendOk === 'function' && v('cf-due') && v('cf-due') !== (t?.due_at ? bkkDate(t.due_at) : '') && !weekendOk([v('cf-due')])) return;
     let made = null;
     if (t) must(await sb.from('tasks').update(rec).eq('id', t.id)); else made = must(await sb.from('tasks').insert(rec).select('id').single());
     document.getElementById('dlg').close(); flash('Saved ✅');
@@ -960,7 +964,7 @@ function bindRoles(root, groups, again) {
 }
 async function openSettings(tab) {
   const admin = isAdmin() && !preview();
-  const tabs = [['profile', '👤', 'My profile'], ['appearance', '🌓', 'Appearance'], ['privacy', '🔒', 'Privacy'], ...(admin ? [['admin', '🛡️', S.reqN ? `Admin (${S.reqN})` : 'Admin']] : [])];
+  const tabs = [['profile', '👤', 'My profile'], ['appearance', '🌓', 'Appearance'], ['notifications', '🔔', 'Notifications'], ['privacy', '🔒', 'Privacy'], ...(admin ? [['admin', '🛡️', S.reqN ? `Admin (${S.reqN})` : 'Admin']] : [])];
   tab = tabs.some(t => t[0] === tab) ? tab : 'profile';
   dialog(`<div class="set"><nav class="set-tabs" aria-label="Settings">${tabs.map(([k, i, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav><section class="set-main" id="set-main"><p class="dim">Loading…</p></section></div>`);
   S.setDirty = false;
@@ -973,6 +977,7 @@ async function openSettings(tab) {
     main.querySelectorAll('[data-theme-set]').forEach(b => b.onclick = () => { setTheme(b.dataset.themeSet); openSettings('appearance'); });
     return;
   }
+  if (tab === 'notifications') return settingsNotifications(main);
   if (tab === 'privacy') {
     main.innerHTML = `<h2>Privacy</h2><p>Your profile fields are private until you choose who can see them (My profile). Your name and photo are shown to the lab, like a Discord display name.</p>
       <p>Signed in as <b>${esc(S.user.email)}</b>.</p><p><a href="privacy.html">Read the privacy page</a></p>`;
@@ -1908,9 +1913,9 @@ async function sigPanel() {
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
   const mineRows = rows.filter(r => r.requester_id === S.user.id && !(isAdmin() && r.status === 'pending')), waiting = rows.filter(r => r.status === 'pending' && (r.requester_id !== S.user.id || isAdmin()));
   const line = (r, admin) => `<li class="sig-row"><b>${esc(r.title)}</b> <span class="chip">${SIGCHIP[r.status]}</span>${admin ? ` <span class="dim">from ${esc(names[r.requester_id] || '?')}</span>` : ''}
-    <span class="dim"> · ${fmt(r.created_at)}</span>${r.note ? `<br><span class="dim">${esc(r.note)}</span>` : ''}${r.reply ? `<br><i>Reply: ${esc(r.reply)}</i>` : ''}
+    <span class="dim"> · ${fmt(r.created_at)}</span>${admin && r.status === 'pending' && r.snoozed_until && new Date(r.snoozed_until) > Date.now() ? ` <span class="chip">moved to ${fmt(r.snoozed_until)}</span>` : ''}${r.note ? `<br><span class="dim">${esc(r.note)}</span>` : ''}${r.reply ? `<br><i>Reply: ${esc(r.reply)}</i>` : ''}
     <span class="row" style="flex:0;gap:6px;margin-top:4px">
-      ${admin && r.status === 'pending' ? `<button class="small primary" data-sg-sign="${r.id}">Open, fill and sign</button><button class="small" data-sg-no="${r.id}">Decline</button>` : ''}
+      ${admin && r.status === 'pending' ? `<button class="small primary" data-sg-sign="${r.id}">Open, fill and sign</button><button class="small" data-sg-snooze="${r.id}">Not now</button><button class="small" data-sg-no="${r.id}">Decline</button>` : ''}
       ${!admin && r.status === 'signed' ? `<button class="small primary" data-sg-get="${r.id}">⬇ Download signed copy</button>` : ''}
       ${!admin && r.status !== 'signed' ? `<button class="small" data-sg-del="${r.id}">${r.status === 'pending' ? 'Withdraw' : 'Clear'}</button>` : ''}
       ${admin || r.status === 'signed' ? '' : `<button class="small" data-sg-orig="${r.id}">View what I sent</button>`}</span></li>`;

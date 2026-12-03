@@ -10,7 +10,7 @@ const latestTag = (tags) => { const ok = tags.filter(validTag).sort(cmp); return
 const stampAssets = (html, tag) => html.replace(/\?v=[A-Za-z0-9._-]+/g, '?v=' + tag);
 
 // only web files go on the live site
-const SITE_RE = [/^(index|privacy)\.html$/, /^(app|config|fillsign|theme|sw)\.js$/, /^style\.css$/, /^manifest\.webmanifest$/, /^icons\//, /^vendor\//];
+const SITE_RE = [/^(index|privacy)\.html$/, /^(app|config|fillsign|theme|sw|notify)\.js$/, /^style\.css$/, /^manifest\.webmanifest$/, /^icons\//, /^vendor\//];
 const siteFiles = (files) => files.filter(f => SITE_RE.some(r => r.test(f)));
 
 function toBeta(files, beta) {
@@ -20,7 +20,9 @@ function toBeta(files, beta) {
   if (typeof cfg !== 'string' || !cfg.includes(PROD_REF) || !/anonKey: "[^"]+"/.test(cfg)) throw new Error('config.js: cannot find the production address or key to rewrite');
   const ribbon = `<div id="beta-ribbon" style="position:fixed;top:0;left:0;right:0;z-index:99999;background:#c0392b;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;letter-spacing:.08em;pointer-events:none">${beta.label || 'BETA'}: test copy, not the real portal</div>`;
   out['index.html'] = idx.split(PROD_REF).join(beta.ref).replace('<title>Lab Portal</title>', '<title>BETA Lab Portal</title>').replace('<body>', '<body>' + ribbon);
-  out['config.js'] = cfg.split(PROD_REF).join(beta.ref).replace(/anonKey: "[^"]+"/, `anonKey: "${beta.anonKey}"`);
+  out['config.js'] = cfg.split(PROD_REF).join(beta.ref).replace(/anonKey: "[^"]+"/, `anonKey: "${beta.anonKey}"` + (beta.vapidKey ? `, vapidKey: "${beta.vapidKey}"` : ''));
+  // the Home-Screen app of the beta copy must be tellable apart from the real one (Row 15b)
+  if (typeof files['manifest.webmanifest'] === 'string') out['manifest.webmanifest'] = files['manifest.webmanifest'].replace('"name": "Lab Portal"', '"name": "BETA Lab Portal"').replace('"short_name": "Lab Portal"', '"short_name": "BETA Portal"');
   return out;
 }
 

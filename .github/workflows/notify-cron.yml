@@ -1,0 +1,21 @@
+# Row 15b: every 5 minutes, add the due reminders / late notices / escalations / signature nudges to the bell list and wake the push sender.
+# BETA until Gap says otherwise: the repository secret is the BETA database password. The production copy of this job is added only after
+# security-manager has passed and Gap has OK'd the release (see "Lab Portal — Notifications (row 15b).md").
+name: notify-cron
+permissions: {}
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch:
+concurrency: { group: notify-cron, cancel-in-progress: false }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "scripts\ntests/package.json\ntests/package-lock.json", sparse-checkout-cone-mode: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd tests && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+      - run: node scripts/notify_cron.js
+        env: { BETA_DB_PASSWORD: "${{ secrets.BETA_DB_PASSWORD }}" }

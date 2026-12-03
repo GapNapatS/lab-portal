@@ -1,0 +1,64 @@
+// Row 15b front end: guards that need no browser and no database (the real-phone check is Gap's test on the beta Home-Screen app).
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), path = require('path'), vm = require('vm');
+const rd = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+const notify = rd('notify.js'), sw = rd('sw.js'), app = rd('app.js'), manifest = JSON.parse(rd('manifest.webmanifest')), html = rd('index.html');
+
+test('NF1 manifest: relative id/scope/start_url (stable and beta apps never share a subscription), standalone, icons exist', () => {
+  for (const k of ['id', 'scope', 'start_url']) assert.ok(!/^(https?:)?\//.test(manifest[k]), k + ' must be relative: ' + manifest[k]);
+  assert.equal(manifest.display, 'standalone');
+  assert.ok(manifest.icons.some(i => i.sizes === '192x192') && manifest.icons.some(i => i.sizes === '512x512'));
+  for (const i of manifest.icons) assert.ok(fs.existsSync(path.join(__dirname, '..', i.src)), i.src);
+  assert.ok(fs.existsSync(path.join(__dirname, '..', 'icons', 'apple-touch-icon.png')));
+  assert.match(html, /rel="manifest" href="manifest\.webmanifest"/); assert.match(html, /rel="apple-touch-icon"/); assert.match(html, /src="notify\.js/);
+});
+
+test('NF2 service worker is push-only: no fetch handler, no caches, relative URLs only', () => {
+  assert.ok(!/addEventListener\(\s*['"]fetch['"]/.test(sw), 'no fetch handler');
+  assert.ok(!/\bcaches\b/.test(sw), 'no Cache API');
+  assert.ok(!/https?:\/\//.test(sw), 'no absolute URL');
+  assert.match(notify, /register\('sw\.js', \{ scope: '\.\/' \}\)/);
+});
+
+test('NF3 the service worker shows what was pushed, opens the tapped screen, and ignores a link outside its own scope', async () => {
+  const handlers = {}, shown = [], opened = [];
+  const self = { addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting() {}, clients: { claim() {}, matchAll: async () => [], openWindow: async (u) => opened.push(u) },
+    registration: { scope: 'https://x.example/lab-portal/', showNotification: async (t, o) => shown.push([t, o]) } };
+  vm.runInContext(sw, vm.createContext({ self, URL, String }));
+  const wait = []; await handlers.push({ data: { json: () => ({ title: 'T', body: 'B', url: './?open=task%3A1' }) }, waitUntil: (p) => wait.push(p) }); await Promise.all(wait);
+  assert.equal(shown[0][0], 'T'); assert.equal(shown[0][1].body, 'B'); assert.equal(shown[0][1].tag, undefined); assert.equal(shown[0][1].data.url, './?open=task%3A1');
+  const w2 = []; handlers.notificationclick({ notification: { close() {}, data: { url: './?open=task%3A1' } }, waitUntil: (p) => w2.push(p) }); await Promise.all(w2);
+  assert.equal(opened[0], 'https://x.example/lab-portal/?open=task%3A1');
+  const w3 = []; handlers.notificationclick({ notification: { close() {}, data: { url: 'https://evil.example/' } }, waitUntil: (p) => w3.push(p) }); await Promise.all(w3);
+  assert.equal(opened[1], 'https://x.example/lab-portal/', 'a foreign address falls back to the portal itself');
+  const w4 = []; await handlers.push({ data: { json: () => { throw new Error('bad'); } }, waitUntil: (p) => w4.push(p) }); await Promise.all(w4);
+  assert.equal(shown[1][0], 'Lab Portal', 'a garbled push still shows something (iOS requires it)');
+});
+
+test('NF4 until Gap OKs the wording, students see no bell; the AI signature is inside bell entries and nowhere on a push', () => {
+  assert.match(notify, /const WORDING_APPROVED = false;/);
+  assert.match(notify, /WORDING_APPROVED \|\| S\.me\.role === 'admin'/);
+  assert.match(notify, /Written by AI, approved by Aj Gap\./);
+  assert.ok(!/approved by Aj Gap/.test(sw) && !/approved by Aj Gap/.test(rd('supabase/functions/send-push/index.ts')) && !/approved by Aj Gap/.test(rd('scripts/notify_rules.js')), 'never on a push');
+});
+
+test('NF5 weekend check asks only for Saturday/Sunday dates', () => {
+  const src = notify.match(/function weekendOk\(values\) \{[\s\S]*?\n\}/)[0];
+  const asked = []; const weekendOk = vm.runInNewContext('(' + src.replace('function weekendOk', 'function') + ')', { confirm: (m) => { asked.push(m); return false; }, Date, String });
+  assert.equal(weekendOk(['2026-12-07', '2026-12-08T10:00']), true, 'Monday and Tuesday: no question');
+  assert.equal(asked.length, 0);
+  assert.equal(weekendOk(['2026-12-05']), false, 'Saturday: asks, and "no" stops the save');
+  assert.equal(weekendOk(['2026-12-06T09:00']), false); assert.equal(asked.length, 2); assert.match(asked[0], /Saturday/);
+  assert.equal(weekendOk([]), true); assert.equal(weekendOk([null, '']), true);
+});
+
+test('NF6 app.js is wired: bell started after sign-in, weekend check on both deadline forms, move-request and snooze buttons, settings tab, device forgotten on sign-out', () => {
+  for (const s of ['notifyInit()', 'weekendOk(', 'data-move=', 'data-sg-snooze=', "['notifications', '🔔', 'Notifications']", 'settingsNotifications(main)', 'notifyForgetDevice()']) assert.ok(app.includes(s), s);
+  assert.equal((app.match(/weekendOk\(/g) || []).length, 2, 'one call on each deadline form');
+});
+
+test('NF7 every database object the front end calls exists in a migration', () => {
+  const mig = fs.readdirSync(path.join(__dirname, '..', 'supabase', 'migrations')).map(f => rd('supabase/migrations/' + f)).join('\n');
+  for (const n of ['notifications', 'notification_prefs', 'push_subscriptions', 'deadline_move_requests', 'save_push_subscription', 'mark_notifications_read', 'decide_move_request', 'snooze_signature']) {
+    assert.ok(notify.includes(n), n + ' used by notify.js'); assert.ok(mig.includes(n), n + ' in a migration');
+  }
+});
