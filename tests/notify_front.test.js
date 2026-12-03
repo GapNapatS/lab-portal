@@ -34,10 +34,10 @@ test('NF3 the service worker shows what was pushed, opens the tapped screen, and
   assert.equal(shown[1][0], 'Lab Portal', 'a garbled push still shows something (iOS requires it)');
 });
 
-test('NF4 until Gap OKs the wording, students see no bell; the AI signature is inside bell entries and nowhere on a push', () => {
-  assert.match(notify, /const WORDING_APPROVED = false;/);
+test('NF4 wording approved by Gap 3 Dec: students see the bell; no AI signature on bell entries or pushes', () => {
+  assert.match(notify, /const WORDING_APPROVED = true;/);
   assert.match(notify, /WORDING_APPROVED \|\| S\.me\.role === 'admin'/);
-  assert.match(notify, /Written by AI, approved by Aj Gap\./);
+  assert.ok(!/approved by Aj Gap/.test(notify), 'bell entries carry no AI line (Gap 3 Dec)');
   assert.ok(!/approved by Aj Gap/.test(sw) && !/approved by Aj Gap/.test(rd('supabase/functions/send-push/index.ts')) && !/approved by Aj Gap/.test(rd('scripts/notify_rules.js')), 'never on a push');
 });
 
@@ -125,4 +125,13 @@ test('NF16 3 Dec: Send wording, no page rubber-band, page locked behind the edit
   assert.match(css, /html,body\{overscroll-behavior-y:none\}/); assert.match(css, /body:has\(dialog\[open\]\)\{overflow:hidden\}/);
   assert.match(app, /_fsLock/); assert.match(app, /passive: false/);
   assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'release_lib.js'), 'utf8'), /id="beta-ribbon" style="position:relative/);
+});
+
+test('NF17 security fixes: bell channel private, CA certificate in the repo for the cron runner, redirects not followed, quiet-hours switch, privacy page covers notifications', () => {
+  assert.match(notify, /config: \{ private: true \}/);
+  const fsx = require('fs'), pth = require('path'), root = pth.join(__dirname, '..');
+  assert.match(fsx.readFileSync(pth.join(root, 'scripts', 'ca', 'supabase-ca.crt'), 'utf8'), /BEGIN CERTIFICATE/);
+  assert.match(fsx.readFileSync(pth.join(root, 'scripts', 'db_ssl.js'), 'utf8'), /DB_CA_PATH/);
+  assert.match(fsx.readFileSync(pth.join(root, 'supabase', 'functions', '_shared', 'webpush.mjs'), 'utf8'), /redirect: 'manual'/);
+  assert.match(notify, /id="ns-qon"/); assert.match(fsx.readFileSync(pth.join(root, 'privacy.html'), 'utf8'), /Notifications about your tasks/);
 });

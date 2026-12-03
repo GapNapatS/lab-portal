@@ -49,7 +49,7 @@ export async function vapidHeaders(endpoint, { publicKey, privateKey, subject },
 export async function sendPush(sub, payload, vapid, { ttl = 86400, urgency = 'normal', fetchImpl = fetch } = {}) {
   const body = await encryptPayload(JSON.stringify(payload), sub);
   const res = await fetchImpl(sub.endpoint, {
-    method: 'POST', body,
+    method: 'POST', body, redirect: 'manual',
     headers: { ...(await vapidHeaders(sub.endpoint, vapid)), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: urgency },
   });
   try { await res.arrayBuffer(); } catch { /* body is irrelevant */ }

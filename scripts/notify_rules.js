@@ -38,6 +38,7 @@ function norm(prefs) { return { tz: DEFAULT_TZ, quietStart: '17:00', quietEnd: '
 function isQuiet(date, prefs) {
   const q = norm(prefs), p = localParts(date, q.tz), t = p.h * 60 + p.min, qs = mins(q.quietStart), qe = mins(q.quietEnd);
   if (q.weekends && isWeekend(p.dow)) return true;
+  if (qs === qe) return false;   // quiet hours switched off (start = end); the weekend option is separate
   return qs > qe ? (t >= qs || t < qe) : (t >= qs && t < qe);
 }
 // a quiet moment held FORWARD to the end of quiet hours on the next working day
@@ -131,20 +132,20 @@ function dispatchPlan(items, prefs, now, sentToday = 0, cap = DAILY_CAP) {
 }
 
 // ---------- what the phone shows (lock screen) ----------
-// approved:false = wording not yet OK'd by Gap: such a template may only go to Gap (test phase).
+// approved:false = wording not yet OK'd by Gap: such a template may only go to Gap. All 12 approved by Gap 3 Dec (titles, bodies = item title only).
 const TEMPLATES = {
-  submission:     { title: 'New submission to check',          approved: false },
-  signature:      { title: 'Document waiting for your signature', approved: false },
-  signature_nudge:{ title: 'Still waiting for your signature', approved: false },
-  mention:        { title: 'You were mentioned in chat',       approved: false },
-  assigned:       { title: 'New task for you',                 approved: false },
-  reminder:       { title: 'Due tomorrow: have you done it?',  approved: false },
-  late:           { title: 'This task is overdue',             approved: false },
-  escalation:     { title: 'A task is still overdue',          approved: false },
-  move_request:   { title: 'Deadline move requested',          approved: false },
-  move_decision:  { title: 'Your deadline request was answered', approved: false },
-  checked:        { title: 'Your submission was checked',      approved: false },
-  digest:         { title: 'Lab Portal: notifications waiting', approved: false, body: 'There were notifications while you were away. Open the Lab Portal.' },
+  submission:     { title: 'New submission to check',          approved: true },
+  signature:      { title: 'Document waiting for your signature', approved: true },
+  signature_nudge:{ title: 'Still waiting for your signature', approved: true },
+  mention:        { title: 'You were mentioned in chat',       approved: true },
+  assigned:       { title: 'New task for you',                 approved: true },
+  reminder:       { title: 'You have a task due tomorrow',  approved: true },
+  late:           { title: 'A task is overdue',             approved: true },
+  escalation:     { title: 'A task is still overdue',          approved: true },
+  move_request:   { title: 'Deadline move requested',          approved: true },
+  move_decision:  { title: 'Your deadline request was answered', approved: true },
+  checked:        { title: 'Your submission was checked',      approved: true },
+  digest:         { title: 'Lab Portal: notifications waiting', approved: true, body: 'There were notifications while you were away. Open the Lab Portal.' },
 };
 const canSend = ({ template, recipientIsAdmin }) => !!TEMPLATES[template] && (!!recipientIsAdmin || TEMPLATES[template].approved === true);
 const cut = (s, n) => { s = String(s || ''); return s.length <= n ? s : s.slice(0, n - 1) + '…'; };

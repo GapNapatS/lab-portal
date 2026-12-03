@@ -10,7 +10,7 @@ const fresh = (root) => root('delete from public.notifications');
 const say = (root, who, body) => root('insert into public.messages (channel_id, author_id, body) values ($1, $2, $3)', [CH, who, body]);
 const count = (root, who, kind) => n(root, 'select count(*) n from public.notifications where member_id = $1 and kind = $2', [who, kind]);
 const FIX = Object.values(U);   // beta also holds the real admin: only the fixture people are counted
-const EP = 'https://push.example.test/send/abc123';
+const EP = 'https://fcm.googleapis.com/fcm/send/abc123';   // only real push-service hosts are accepted
 
 // ---------- tables and access ----------
 test('NB1 a person reads only their own bell list, cannot write rows, can only mark their own as read', () => withTx(async ({ as, root }) => {
@@ -27,22 +27,27 @@ test('NB1 a person reads only their own bell list, cannot write rows, can only m
   assert.equal((await as(null, 'select 1 from public.notifications').catch(() => 'denied')), 'denied', 'anonymous cannot read');
 }));
 
-test('NB2 push subscriptions: own insert/read/delete only; https endpoint only; one row per endpoint', () => withTx(async ({ as, root }) => {
+test('NB2 push subscriptions: saved only through save_push_subscription (no direct insert); own read/delete only; https push-service hosts only; one row per endpoint; at most 5 devices', () => withTx(async ({ as, root }) => {
   await root('delete from public.push_subscriptions'); await root('delete from private.push_enabled_log');   // beta holds the real admin's phone; the rolled-back transaction starts from empty
-  const ins = (who, ep = EP) => as(who, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [who, ep, 'p'.repeat(20), 'a'.repeat(10)]);
-  await ins(U.m1);
-  await assert.rejects(as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m2, EP + '2', 'p'.repeat(20), 'a'.repeat(10)]), 'cannot enrol someone else');
-  await assert.rejects(ins(U.m1, 'http://insecure.example.test/x'), 'https only');
-  await assert.rejects(ins(U.m2), 'an endpoint belongs to one row (another person cannot take it over)');
-  assert.equal((await as(U.m2, 'select * from public.push_subscriptions')).length, 0, 'others cannot read');
+  const save = (who, ep = EP) => as(who, 'select public.save_push_subscription($1, $2, $3, $4)', [ep, 'p'.repeat(20), 'a'.repeat(10), 'ua']);
+  await save(U.m1);
+  await assert.rejects(as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m1, EP + '9', 'p'.repeat(20), 'a'.repeat(10)]), 'no direct insert');
+  await assert.rejects(save(U.m1, 'http://insecure.example.test/x'), 'https only');
+  await assert.rejects(save(U.m1, 'https://evil.example/x'), 'only known push-service hosts');
+  await save(U.m1, 'https://web.push.apple.com/abc'); await save(U.m1, 'https://updates.push.services.mozilla.com/wpush/v2/x'); await save(U.m1, 'https://wns2-par02p.notify.windows.com/w/?token=x'); await save(U.m1, EP + '5');
+  await assert.rejects(save(U.m1, EP + '6'), 'a 6th device is refused');
+  await save(U.m1, EP + '5');   // re-saving an existing device is fine
+  await save(U.m2);   // a phone that changes hands moves to the new person
+  assert.equal(await n(root, 'select count(*) n from public.push_subscriptions where endpoint = $1 and member_id = $2', [EP, U.m2]), 1);
+  assert.equal((await as(U.m1, 'select * from public.push_subscriptions')).length, 4);
   assert.equal((await as(U.admin, 'select * from public.push_subscriptions')).length, 0, 'not even the admin reads device keys');
   await as(U.m1, 'delete from public.push_subscriptions');
-  assert.equal(await n(root, 'select count(*) n from public.push_subscriptions'), 0);
+  assert.equal(await n(root, 'select count(*) n from public.push_subscriptions where member_id = $1', [U.m1]), 0);
 }));
 
 test('NB3 a private log keeps who ever turned push on, even after they turn it off; members cannot read it', () => withTx(async ({ as, root }) => {
   await root('delete from public.push_subscriptions'); await root('delete from private.push_enabled_log');   // beta holds the real admin's phone; the rolled-back transaction starts from empty
-  await as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m1, EP, 'p'.repeat(20), 'a'.repeat(10)]);
+  await as(U.m1, 'select public.save_push_subscription($1, $2, $3, $4)', [EP, 'p'.repeat(20), 'a'.repeat(10), 'ua']);
   await as(U.m1, 'delete from public.push_subscriptions');
   const r = await root('select member_id, first_enabled_at from private.push_enabled_log');
   assert.equal(r.length, 1); assert.equal(r[0].member_id, U.m1);
@@ -215,4 +220,46 @@ test('NB15 a signature notice disappears when the request is signed or declined;
   await root("insert into public.notifications (member_id, kind, title, target, dedupe_key) values ($1, 'move_request', 'Poster', $2, 'mv')", [U.lead, 'moves:' + rid]);
   await root("update public.deadline_move_requests set status = 'refused', decided_at = now() where id = $1", [rid]);
   assert.equal(await count(root, U.lead, 'move_request'), 0, 'decided: gone');
+}));
+
+// ---------- security gate fixes before production (security-manager, 3 Dec) ----------
+test('NB16 the bell channel is private: a person joins only their own notes-<id> topic', () => withTx(async ({ as, root }) => {
+  const see = async (u, topic) => (await as(u, "with s as (select set_config('realtime.topic',$1,true)) select count(*)::int n from realtime.messages, s", [topic]))[0].n;
+  await root("insert into realtime.messages (topic, extension, payload, event, private) values ($1, 'postgres_changes', '{}', 'x', true)", ['notes-' + U.m1]);
+  assert.equal(await see(U.m1, 'notes-' + U.m1), 1, 'own topic');
+  assert.equal(await see(U.m2, 'notes-' + U.m1), 0, "someone else's topic");
+  assert.equal((await as(null, "with s as (select set_config('realtime.topic',$1,true)) select count(*)::int n from realtime.messages, s", ['notes-' + U.m1]).catch(() => [{ n: 0 }]))[0].n, 0, 'anonymous');
+}));
+
+test('NB17 forgetting a person (keep submissions or not) removes their notices, devices, settings, move requests and push log; retention drops old notices and decided requests', () => withTx(async ({ root }) => {
+  await fresh(root); await root('delete from public.push_subscriptions'); await root('delete from private.push_enabled_log');
+  const seed = async () => {
+    await root("insert into public.notifications (member_id, kind, title) values ($1, 'assigned', 'x')", [U.m1]);
+    await root("insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)", [U.m1, EP, 'p'.repeat(20), 'a'.repeat(10)]);
+    await root("insert into public.notification_prefs (member_id) values ($1) on conflict do nothing", [U.m1]);
+    await root("insert into public.deadline_move_requests (part_id, requester_id, reason, requested_deadline) values ($1, $2, 'sick', now() + interval '9 days')", [P.p3, U.m1]);
+    await root("insert into private.push_enabled_log (member_id) values ($1) on conflict do nothing", [U.m1]);
+  };
+  const left = () => n(root, `select (select count(*) from public.notifications where member_id = $1) + (select count(*) from public.push_subscriptions where member_id = $1)
+    + (select count(*) from public.notification_prefs where member_id = $1) + (select count(*) from public.deadline_move_requests where requester_id = $1) + (select count(*) from private.push_enabled_log where member_id = $1) n`, [U.m1]);
+  await seed(); assert.ok(await left() >= 5);
+  await root('select * from private.forget_member($1, true)', [U.m1]);
+  assert.equal(await left(), 0, 'scrubbed account keeps no notification data');
+  // retention
+  await root("insert into public.notifications (member_id, kind, title, created_at) values ($1, 'assigned', 'old', now() - interval '100 days'), ($1, 'assigned', 'new', now())", [U.m2]);
+  await root("insert into public.deadline_move_requests (part_id, requester_id, reason, requested_deadline, status, decided_at) values ($1, $2, 'old', now() + interval '9 days', 'refused', now() - interval '400 days')", [P.p3, U.m2]);
+  const dry = await root('select * from private.apply_retention(true)'); assert.ok(dry.some(r => r.what === 'notifications' && Number(r.n) >= 1) && dry.some(r => r.what === 'decided move requests' && Number(r.n) >= 1));
+  await root('select * from private.apply_retention(false)');
+  assert.equal(await n(root, "select count(*) n from public.notifications where member_id = $1", [U.m2]), 1, 'only the recent notice stays');
+  assert.equal(await n(root, "select count(*) n from public.deadline_move_requests where requester_id = $1 and reason = 'old'", [U.m2]), 0);
+}));
+
+test('NB18 anonymous callers cannot run any of the new functions', () => withTx(async ({ root }) => {
+  const fns = ['public.mark_notifications_read()', 'public.save_push_subscription(text,text,text,text)', 'public.snooze_signature(uuid,timestamptz)', 'public.decide_move_request(uuid,boolean)', 'public.is_move_target(uuid,uuid)'];
+  for (const f of fns) {
+    const ok = await root("select to_regprocedure($1) is not null e", [f]);
+    assert.equal(ok[0].e, true, f + ' exists');
+    assert.equal((await root("select has_function_privilege('anon', $1::regprocedure, 'execute') a", [f]))[0].a, false, f + ' must not be callable by anon');
+  }
+  assert.equal((await root("select count(*)::int n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'private' and p.proname like 'tg\\_clear\\_%' and has_function_privilege('anon', p.oid, 'execute')"))[0].n, 0, 'trigger helpers closed too');
 }));

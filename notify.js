@@ -1,11 +1,10 @@
 // Row 15b front end: bell list, phone notifications (web push), settings, deadline-move requests, signature snooze, weekend check.
 // Loaded after app.js (shares its globals: S, sb, esc, guard, must, dialog, fmt, render ...). Rules: "Lab Portal — Notifications (row 15b).md".
 // Until Gap OKs the wording (WORDING_APPROVED), only an admin sees the bell list; students see nothing, and the database sends them nothing.
-const WORDING_APPROVED = false;
-const AI_SIGN = 'Written by AI, approved by Aj Gap.';     // goes inside each bell entry only, never on a push (Gap, 3 Dec)
+const WORDING_APPROVED = true;   // Gap OK'd all 12 wordings, 3 Dec
 const NKIND = {
   submission: ['📥', 'New submission to check'], signature: ['✍️', 'Document waiting for your signature'], signature_nudge: ['✍️', 'Still waiting for your signature'],
-  mention: ['💬', 'You were mentioned in chat'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'Due tomorrow: have you done it?'], late: ['⚠️', 'This task is overdue'],
+  mention: ['💬', 'You were mentioned in chat'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'You have a task due tomorrow'], late: ['⚠️', 'A task is overdue'],
   escalation: ['⚠️', 'A task is still overdue'], move_request: ['📅', 'Deadline move requested'], move_decision: ['📅', 'Your deadline request was answered'], checked: ['✅', 'Your submission was checked'],
 };
 const wasOn = () => { try { return localStorage.getItem('pushOn') === '1'; } catch { return false; } };
@@ -42,7 +41,7 @@ async function loadNotes() {
 }
 function subscribeNotes() {
   if (NOTE.ch) sb.removeChannel(NOTE.ch);
-  NOTE.ch = sb.channel('notes-' + S.user.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'member_id=eq.' + S.user.id }, () => loadNotes())
+  NOTE.ch = sb.channel('notes-' + S.user.id, { config: { private: true } }).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'member_id=eq.' + S.user.id }, () => loadNotes())
     .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'notifications' }, () => loadNotes()).subscribe();   // a notice cleared because its task is done (the filter cannot be used on a delete)
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { loadNotes(); pushHealth(); } });
 }
@@ -65,7 +64,7 @@ function fillBell() {
     ${on === 'off' && LAB.vapidKey ? '<div class="bell-push"><button class="small primary" id="bell-enable">🔔 Get notifications on this phone</button></div>' : ''}
     ${on === 'ios-install' ? '<p class="dim bell-push">To get notifications on an iPhone: tap Share, then “Add to Home Screen”, and open the portal from there.</p>' : ''}
     <ul class="bell-list">${NOTE.list.length ? NOTE.list.map(n => { const k = NKIND[n.kind] || ['🔔', 'Update'];
-      return `<li><button class="bell-item ${n.read_at ? '' : 'unread'}" data-bn="${n.id}"><span class="bi">${k[0]}</span><span><b>${esc(k[1])}</b><br><span class="dim">${esc(n.title)} · ${fmt(n.created_at)}</span><br><small class="dim">${AI_SIGN}</small></span></button></li>`; }).join('')
+      return `<li><button class="bell-item ${n.read_at ? '' : 'unread'}" data-bn="${n.id}"><span class="bi">${k[0]}</span><span><b>${esc(k[1])}</b><br><span class="dim">${esc(n.title)} · ${fmt(n.created_at)}</span></span></button></li>`; }).join('')
       : '<li class="dim" style="padding:10px">Nothing yet.</li>'}</ul>
     <p class="bell-foot"><button class="small" id="bell-set">Notification settings</button></p>`;
   const r = document.getElementById('bell-read'); if (r) r.onclick = () => guard(markAllRead);
@@ -165,15 +164,17 @@ async function settingsNotifications(main) {
       ${st === 'off' && LAB.vapidKey ? ' <button class="small primary" id="ns-on">Turn on</button>' : ''}${st === 'on' ? ' <button class="small" id="ns-off">Turn off on this phone</button>' : ''}</p>
     <h3>Quiet hours</h3>
     <p class="dim">Nothing is sent to your phone during quiet hours. It waits, and you get one short message when quiet hours end.</p>
-    <label>Quiet from</label><input type="time" id="ns-qs" value="${String(p.quiet_start).slice(0, 5)}">
-    <label>Quiet until</label><input type="time" id="ns-qe" value="${String(p.quiet_end).slice(0, 5)}">
+    <label><input type="checkbox" id="ns-qon" ${String(p.quiet_start).slice(0, 5) === String(p.quiet_end).slice(0, 5) ? '' : 'checked'}> Use daily quiet hours (untick to get messages at any hour)</label>
+    <label>Quiet from</label><input type="time" id="ns-qs" value="${String(p.quiet_start).slice(0, 5) === String(p.quiet_end).slice(0, 5) ? '17:00' : String(p.quiet_start).slice(0, 5)}">
+    <label>Quiet until</label><input type="time" id="ns-qe" value="${String(p.quiet_start).slice(0, 5) === String(p.quiet_end).slice(0, 5) ? '08:00' : String(p.quiet_end).slice(0, 5)}">
     <label><input type="checkbox" id="ns-we" ${p.weekends ? 'checked' : ''}> Quiet all weekend (Saturday and Sunday)</label>
     <label>Your time zone</label><select id="ns-tz">${zones.map(z => `<option ${z === p.tz ? 'selected' : ''}>${esc(z)}</option>`).join('')}</select>
     <p><button class="primary" id="ns-save">Save</button></p>`;
   const on = document.getElementById('ns-on'); if (on) on.onclick = () => guard(async () => { await enablePush(); settingsNotifications(main); });
   const off = document.getElementById('ns-off'); if (off) off.onclick = () => guard(async () => { await notifyForgetDevice(); settingsNotifications(main); });
   document.getElementById('ns-save').onclick = () => guard(async () => {
-    const row = { tz: document.getElementById('ns-tz').value, quiet_start: document.getElementById('ns-qs').value, quiet_end: document.getElementById('ns-qe').value, weekends: document.getElementById('ns-we').checked };
+    const qon = document.getElementById('ns-qon').checked;
+    const row = { tz: document.getElementById('ns-tz').value, quiet_start: qon ? document.getElementById('ns-qs').value : '00:00', quiet_end: qon ? document.getElementById('ns-qe').value : '00:00', weekends: document.getElementById('ns-we').checked };
     if (!row.quiet_start || !row.quiet_end) throw new Error('Please set both times.');
     if (NOTE.prefs) must(await sb.from('notification_prefs').update(row).eq('member_id', S.user.id)); else must(await sb.from('notification_prefs').insert({ member_id: S.user.id, ...row }));
     await loadNotePrefs(); flash('Saved.');

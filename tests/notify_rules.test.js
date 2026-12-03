@@ -169,9 +169,10 @@ test('N26 pushPayload titles are capped so the lock screen stays short', () => {
   const p = R.pushPayload('reminder', { title: 'x'.repeat(500), url: '#/tasks/1' });
   assert.ok(p.body.length <= 120);
 });
-test('N27 unapproved wording never goes to a student; Gap always gets his own alerts (test phase, Gap 3 Dec)', () => {
-  assert.equal(R.TEMPLATES.reminder.approved, false);
-  assert.equal(R.canSend({ template: 'reminder', recipientIsAdmin: false }), false);
+test('N27 all 12 wordings approved by Gap (3 Dec): students may get them; an unknown or unapproved template still only goes to Gap', () => {
+  assert.ok(Object.values(R.TEMPLATES).every(t => t.approved === true));
+  assert.equal(R.canSend({ template: 'reminder', recipientIsAdmin: false }), true);
+  assert.equal(R.TEMPLATES.reminder.title, 'You have a task due tomorrow'); assert.equal(R.TEMPLATES.late.title, 'A task is overdue');
   assert.equal(R.canSend({ template: 'reminder', recipientIsAdmin: true }), true);
   assert.equal(R.canSend({ template: 'signature', recipientIsAdmin: true }), true);
   assert.equal(R.canSend({ template: 'no_such_template', recipientIsAdmin: true }), false);
@@ -187,4 +188,12 @@ test('N28 which events push Gap instantly: submissions, signature requests, @men
 test('N29 students also get push for: new task assigned, @mention, move decision, submission checked; plain chat does not', () => {
   for (const k of ['assigned', 'mention', 'move_decision', 'checked']) assert.equal(R.isPushForStudent(k), true, k);
   assert.equal(R.isPushForStudent('chat_message'), false);
+});
+
+test('N29 quiet hours can be switched off (start = end); weekends stay a separate option', () => {
+  const wed = new Date('2026-12-02T20:00:00+07:00'), sat = new Date('2026-12-05T12:00:00+07:00');
+  assert.equal(R.isQuiet(wed, { quietStart: '17:00', quietEnd: '08:00', weekends: true }), true);
+  assert.equal(R.isQuiet(wed, { quietStart: '00:00', quietEnd: '00:00', weekends: true }), false, 'off: any hour');
+  assert.equal(R.isQuiet(sat, { quietStart: '00:00', quietEnd: '00:00', weekends: true }), true, 'weekend option still applies');
+  assert.equal(R.isQuiet(sat, { quietStart: '00:00', quietEnd: '00:00', weekends: false }), false);
 });
