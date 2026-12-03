@@ -30,3 +30,8 @@ test('F4 the Admin tab lists sign-in requests with Allow and Dismiss, wired to t
   for (const s of ['admin_signup_requests', 'dismiss_signup_request', 'data-req-allow', 'data-req-no']) assert.ok(src.includes(s), s);
   assert.ok(/esc\(r\.email\)/.test(src), 'request email is shown through esc()');
 });
+
+test('F5 the admin sees a red bubble on the People button (join requests + sign-in requests) and a link to Settings > Admin', () => {
+  for (const s of ['function paintPeopleBadge', 'pp-badge', 'req-open', "openSettings('admin')"]) assert.ok(src.includes(s), s);
+  assert.ok(/isAdmin\(\) && !preview\(\) \? \(S\.pendN \|\| 0\) \+ \(S\.reqN \|\| 0\)/.test(src), 'badge counts only for the real admin');
+});

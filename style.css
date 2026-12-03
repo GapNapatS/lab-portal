@@ -376,6 +376,9 @@ svg.ico{width:1.1em;height:1.1em;vertical-align:-0.18em;flex:none;display:inline
 
 /* M5: red counts on the bottom bar */
 #bar [data-tab]{position:relative}
+#people-btn button{position:relative}
+.pp-badge{top:-6px !important;left:auto !important;right:-6px}
+.req-link{display:block;width:100%;text-align:left;margin:0 0 8px;padding:8px 10px;border:1px solid #d92d20;border-radius:8px;background:rgba(217,45,32,.1);color:inherit;font-weight:600;cursor:pointer}
 .tab-badge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:#d92d20;color:#fff;font-size:.68rem;font-weight:700;line-height:18px;text-align:center;box-sizing:border-box}
 
 /* M5: bugs and suggestions list */

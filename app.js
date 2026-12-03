@@ -581,6 +581,7 @@ function setPeople(open) {
 }
 function initPeople() {
   document.getElementById('people-btn').innerHTML = '<button class="small" id="pp" title="People" aria-label="People">👥</button>';
+  paintPeopleBadge(); checkPending();
   document.getElementById('pp').onclick = () => setPeople(!S.peopleOpen);
   document.getElementById('scrim').onclick = () => setPeople(false);
   setPeople(phone() ? false : panelPref());
@@ -608,6 +609,7 @@ async function renderPeople() {
       <span class="pname" style="${t ? `color:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
   const linkOpts = invited.length ? `<option value="">New person</option>${invited.map(r => `<option value="${r.id}">This is ${esc(r.name)}</option>`).join('')}` : '';
   box.innerHTML = `<div class="people-head"><span>People — ${people.length} · <span id="pp-online"></span></span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
+    ${isAdmin() && !preview() && S.reqN ? `<button class="req-link" id="req-open">🔔 ${S.reqN} sign-in request${S.reqN === 1 ? '' : 's'} waiting: review in Settings</button>` : ''}
     ${pending.length ? `<div class="role-head">Join requests — ${pending.length}</div>${pending.map(r => `<div class="req"><b>${esc(r.name)}</b><br><span class="dim">${esc(r.email)}</span>
       ${linkOpts ? `<select class="link-to" data-m="${r.id}">${linkOpts}</select>` : ''}
       <div class="row"><select class="approve-g" data-m="${r.id}"><option value="">No group</option>${groups.map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('')}</select>
@@ -616,6 +618,8 @@ async function renderPeople() {
     ${invited.length ? `<div class="role-head">Invited, not joined yet — ${invited.length}</div>${invited.map(r => `<button class="person invited" data-invited="${r.id}"><span class="avatar">${esc(initials(r.name))}</span><span class="pname">${esc(r.name)}</span></button>`).join('')}` : ''}
 `;
   document.getElementById('pp-x').onclick = () => setPeople(false);
+  const ro = document.getElementById('req-open'); if (ro) ro.onclick = () => guard(() => openSettings('admin'));
+  paintPeopleBadge();
   const again = async () => { await renderPeople(); };
   const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await again(); };
   box.querySelectorAll('[data-approve]').forEach(b => b.onclick = () => guard(async () => {
@@ -939,8 +943,8 @@ function bindRoles(root, groups, again) {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
     must(await sb.from('groups').insert({ name })); await again();
   });
-  root.querySelectorAll('[data-req-allow]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('allow_signup', { addr: b.dataset.reqAllow, why: 'asked at the sign-in page' })); flash(`${b.dataset.reqAllow} may sign in for the next 14 days`); S.reqN = undefined; await again(); }));
-  root.querySelectorAll('[data-req-no]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('dismiss_signup_request', { addr: b.dataset.reqNo })); S.reqN = undefined; await again(); }));
+  root.querySelectorAll('[data-req-allow]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('allow_signup', { addr: b.dataset.reqAllow, why: 'asked at the sign-in page' })); flash(`${b.dataset.reqAllow} may sign in for the next 14 days`); S.reqN = undefined; await again(); checkPending(); }));
+  root.querySelectorAll('[data-req-no]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('dismiss_signup_request', { addr: b.dataset.reqNo })); S.reqN = undefined; await again(); checkPending(); }));
   document.getElementById('a-add').onclick = () => guard(async () => {
     const addr = document.getElementById('a-mail').value.trim(); if (!addr) return;
     must(await sb.rpc('allow_signup', { addr, why: null })); document.getElementById('a-mail').value = ''; flash(`${addr} may sign in for the next 14 days`);
@@ -2063,15 +2067,24 @@ async function checkPending() {
   if (preview() || !S.user || !isAdmin() || document.hidden) return;
   try {
     const { data } = await sb.from('members').select('id').eq('status', 'pending'); const n = (data || []).length;
-    if (S.pendN === n) return;
-    const grew = S.pendN !== undefined && n > S.pendN; S.pendN = n;
-    if (document.getElementById('people')) guard(renderPeople);
-    if (grew) flash(n === 1 ? 'Someone is waiting for your approval: see People' : `${n} people are waiting for your approval: see People`);
+    if (S.pendN !== n) {
+      const grew = S.pendN !== undefined && n > S.pendN; S.pendN = n;
+      if (document.getElementById('people')) guard(renderPeople);
+      if (grew) flash(n === 1 ? 'Someone is waiting for your approval: see People' : `${n} people are waiting for your approval: see People`);
+    }
   } catch (e) { /* a nicety; never break the page */ }
   try {   // refused sign-ins waiting for Allow / Dismiss (Settings > Admin)
     const r = must(await sb.rpc('admin_signup_requests')).length;
-    if (S.reqN !== r) { const grew = S.reqN !== undefined && r > S.reqN; S.reqN = r; if (grew) flash(r === 1 ? 'Someone tried to sign in and was refused: Settings > Admin to allow them' : `${r} sign-in requests are waiting: Settings > Admin`); }
+    if (S.reqN !== r) { const grew = S.reqN !== undefined && r > S.reqN; S.reqN = r; paintPeopleBadge(); if (grew) { if (document.getElementById('people')) guard(renderPeople); } if (grew) flash(r === 1 ? 'Someone tried to sign in and was refused: Settings > Admin to allow them' : `${r} sign-in requests are waiting: Settings > Admin`); }
   } catch (e) { /* a nicety */ }
+  paintPeopleBadge();
+}
+// Red bubble on the 👥 button, visible from the first page: join requests + refused sign-ins waiting for the admin (Gap 3 Dec)
+function paintPeopleBadge() {
+  const b = document.getElementById('pp'); if (!b) return;
+  b.querySelector('.tab-badge')?.remove();
+  const n = isAdmin() && !preview() ? (S.pendN || 0) + (S.reqN || 0) : 0;
+  if (n) { b.insertAdjacentHTML('beforeend', `<span class="tab-badge pp-badge" aria-label="${n} waiting for you">${n > 99 ? '99+' : n}</span>`); b.title = `People: ${n} waiting for you`; } else b.title = 'People';
 }
 setInterval(checkPending, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPending(); });
