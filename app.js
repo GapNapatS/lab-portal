@@ -1,5 +1,8 @@
 // Lab Portal front end. All access rules are enforced by the database (row-level security);
 // this file only decides what to show. Times are shown and typed in Bangkok time.
+// Version shown in the footer and account menu: read from this file's own ?v= stamp (release = v0.5.0, beta = beta-<commit>)
+const APP_VER = (/[?&]v=([^&]+)/.exec(document.currentScript?.src || '') || [])[1] || 'dev';
+document.querySelector('footer')?.insertAdjacentHTML('beforeend', ` <span class="dim" id="ver">· ${APP_VER}</span>`);
 const sb = supabase.createClient(LAB.url, LAB.anonKey, { auth: { flowType: 'pkce' } });   // PKCE: the sign-in code, not the token, travels in the address bar (security fix 6, 3 Dec 2026)
 // Student view is read-only: every write is stopped here, before it reaches the database.
 const RO = 'Student view: nothing is saved. Exit it (account menu) to make changes.';
@@ -117,6 +120,7 @@ function accountMenu() {
       ${typeof gsHow === 'function' ? '<button class="menu-item" id="open-gs"><span class="mi">❓</span>How this works</button>' : ''}
       <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
       <div class="menu-sep"></div>
+      <div class="dim" style="padding:4px 12px;font-size:12px">Lab Portal ${APP_VER}</div>
       <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
     document.getElementById('open-settings').onclick = () => { close(); guard(() => openSettings('profile')); };
     const gsb = document.getElementById('open-gs'); if (gsb) gsb.onclick = () => { close(); guard(gsHow); };
