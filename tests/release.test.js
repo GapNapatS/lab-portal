@@ -52,3 +52,8 @@ test('RL8 the beta build swaps in the red BETA icons (Home Screen icon, manifest
   for (const f of ['beta-icon-192.png', 'beta-icon-512.png', 'beta-apple-touch-icon.png']) assert.ok(fs.existsSync(require('path').join(__dirname, '..', 'icons', f)), f);
   assert.match(p('manifest.webmanifest'), /"icons\/icon-192\.png"/, 'the real manifest is untouched');
 });
+
+test('RL9 the beta copy gets ONLY the beta push key even when the production config already has its own', () => {
+  const out = L.toBeta({ 'index.html': read('index.html'), 'config.js': read('config.js'), 'app.js': 'x' }, { ref: 'betaref', anonKey: 'betaanon', vapidKey: 'BETAVAPID', label: 'BETA x' });
+  assert.equal((out['config.js'].match(/vapidKey/g) || []).length, 1); assert.match(out['config.js'], /vapidKey: "BETAVAPID"/);
+});
