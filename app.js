@@ -12,6 +12,8 @@ const MAX = 20 * 1024 * 1024;
 const S = { user: null, me: null, leadOf: [], tab: 'tasks' };
 
 // ---------- helpers ----------
+// A link from user content is shown only if it is http(s); javascript:, data: and the rest never reach an href (security pass 2, 3 Dec 2026)
+const safeUrl = (u) => { try { const x = new URL(String(u ?? '').trim()); return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (t) => new Date(t).toLocaleString('en-GB', { timeZone: 'Asia/Bangkok', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const bkkDate = (t) => new Date(new Date(t).getTime() + 7 * 3600e3).toISOString().slice(0, 10);
@@ -193,7 +195,7 @@ async function viewMine(box = $view()) {
     return `<div class="card"><h2>${esc(t.title)}</h2>
       <p>${t.status === 'closed' ? '<span class="chip">closed</span>' : ''}${t.mode === 'group' ? '<span class="chip">group task: your group sees each other\'s work</span>' : ''}</p>
       ${t.brief ? `<pre class="text">${esc(t.brief)}</pre>` : ''}
-      ${t.brief_url ? `<p><a href="${esc(t.brief_url)}" target="_blank" rel="noopener">Open the brief</a></p>` : ''}
+      ${safeUrl(t.brief_url) ? `<p><a href="${esc(safeUrl(t.brief_url))}" target="_blank" rel="noopener noreferrer">Open the brief</a></p>` : ''}
       ${ps.map(p => partBlock(t, p, subs, names)).join('')}</div>`;
   }).join('');
   bindSubmit(d, subs);
@@ -452,11 +454,11 @@ async function openCard(id, d) {
       return `<span class="s-${st}" ${sub ? `data-sub="${sub.id}" style="cursor:pointer"` : ''} title="${esc(d.name[m] || '')}: ${LABEL[st]}">${ICON[st]} ${esc((d.name[m] || '?').split(/\s+/)[0])}</span>`; }).join(' ') : ''}</li>`).join('');
   let ev = '';
   if (t.done_at) ev = `<div class="evidence"><b>✅ Done ${fmt(t.done_at)}${t.done_by ? ' by ' + esc(d.name[t.done_by] || '?') : ''}</b>
-    ${t.done_note ? `<pre class="text">${esc(t.done_note)}</pre>` : ''}${t.done_url ? `<p><a href="${esc(t.done_url)}" target="_blank" rel="noopener">${esc(t.done_url)}</a></p>` : ''}
+    ${t.done_note ? `<pre class="text">${esc(t.done_note)}</pre>` : ''}${safeUrl(t.done_url) ? `<p><a href="${esc(safeUrl(t.done_url))}" target="_blank" rel="noopener noreferrer">${esc(t.done_url)}</a></p>` : ''}
     ${t.done_file_path ? `<p><a href="#" id="cd-file">📎 ${esc(t.done_file_name || 'evidence file')}</a></p>` : ''}</div>`;
   dialog(`<h2>${esc(t.title)}</h2>
     <p class="dim">${esc(p.name)} › ${esc(s.name || '')}${t.col ? ' › ' + esc(t.col) : ''}<br>Owner: ${esc(d.name[t.owner_id] || '—')} · ${c.due ? 'due ' + fmt(c.due) : 'no date'}${t.status === 'draft' ? ' · <span class="chip">draft</span>' : ''}</p>
-    ${t.brief ? `<pre class="text">${esc(t.brief)}</pre>` : ''}${t.brief_url ? `<p><a href="${esc(t.brief_url)}" target="_blank" rel="noopener">Open the brief</a></p>` : ''}
+    ${t.brief ? `<pre class="text">${esc(t.brief)}</pre>` : ''}${safeUrl(t.brief_url) ? `<p><a href="${esc(safeUrl(t.brief_url))}" target="_blank" rel="noopener noreferrer">Open the brief</a></p>` : ''}
     ${partRows ? `<ul class="list">${partRows}</ul>` : ''}
     ${assigned && c.ps.length ? '<p><button class="small" id="cd-submit">Open in My tasks to submit</button></p>' : ''}
     ${ev}
@@ -1985,7 +1987,7 @@ async function sigSign(r, names) {
   const resp = await fetch(u); if (!resp.ok) throw new Error('Could not download the file (' + resp.status + ').');
   const bytes = new Uint8Array(await resp.arrayBuffer());
   if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be signed. Decline it and ask the sender to send a real PDF.');
-  const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+  const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false }).promise;
   const imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' }));
   const st = { page: 1, cx: 0.7, cy: 0.85, w: 0.25 };
   dialog(`<h2>Sign: ${esc(r.title)}</h2><p class="dim">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}<br>Tap the page where your signature goes. Drag to adjust.</p>
