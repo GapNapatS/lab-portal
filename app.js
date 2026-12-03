@@ -902,12 +902,13 @@ async function avatarBlob(file) {
   cv.getContext('2d').drawImage(bmp, (bmp.width - k) / 2, (bmp.height - k) / 2, k, k, 0, 0, 256, 256);
   return await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.82));
 }
-function rolesHtml(groups, gone) { return `<div class="roles-admin">
+function rolesHtml(groups, gone, reqs = []) { return `<div class="roles-admin">
       <p class="dim small-note" style="margin:4px 0">Drag ⠿ (or ↑ ↓) to set the order: a person is listed under their highest role.</p>
       ${groups.map((g, i) => `<div class="role-edit" draggable="true" data-gpos="${g.id}"><span class="grip" title="Drag to reorder">⠿</span><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gmove="${g.id}|-1" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="small" data-gmove="${g.id}|1" ${i < groups.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
       <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
       <div class="row" style="margin-top:6px"><input id="a-mail" type="email" placeholder="Allow a personal Gmail to sign in (14 days)"><button class="small" id="a-add" style="flex:0">Allow</button></div>
+      ${reqs.length ? `<p style="margin:12px 0 4px"><b>Sign-in requests — ${reqs.length}</b> <span class="dim small-note">Refused at the door. Allow lets them in for 14 days. Requests vanish after 14 days.</span></p>${reqs.map(r => `<div class="row" style="margin:2px 0"><span style="flex:1;overflow-wrap:anywhere">${esc(r.email)} <span class="dim small-note">${r.attempts > 1 ? r.attempts + ' tries · ' : ''}last ${fmt(r.last_seen)}</span></span><button class="small" data-req-allow="${esc(r.email)}" style="flex:0">Allow</button><button class="small" data-req-no="${esc(r.email)}" style="flex:0">Dismiss</button></div>`).join('')}` : ''}
       <p class="dim small-note" style="margin:2px 0">Any Chula address can already sign in. Other addresses are refused unless added here; they then wait for your approval like everyone else.</p>
       ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</div>`; }
 function bindRoles(root, groups, again) {
@@ -938,6 +939,8 @@ function bindRoles(root, groups, again) {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
     must(await sb.from('groups').insert({ name })); await again();
   });
+  root.querySelectorAll('[data-req-allow]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('allow_signup', { addr: b.dataset.reqAllow, why: 'asked at the sign-in page' })); flash(`${b.dataset.reqAllow} may sign in for the next 14 days`); S.reqN = undefined; await again(); }));
+  root.querySelectorAll('[data-req-no]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('dismiss_signup_request', { addr: b.dataset.reqNo })); S.reqN = undefined; await again(); }));
   document.getElementById('a-add').onclick = () => guard(async () => {
     const addr = document.getElementById('a-mail').value.trim(); if (!addr) return;
     must(await sb.rpc('allow_signup', { addr, why: null })); document.getElementById('a-mail').value = ''; flash(`${addr} may sign in for the next 14 days`);
@@ -949,7 +952,7 @@ function bindRoles(root, groups, again) {
 }
 async function openSettings(tab) {
   const admin = isAdmin() && !preview();
-  const tabs = [['profile', '👤', 'My profile'], ['appearance', '🌓', 'Appearance'], ['privacy', '🔒', 'Privacy'], ...(admin ? [['admin', '🛡️', 'Admin']] : [])];
+  const tabs = [['profile', '👤', 'My profile'], ['appearance', '🌓', 'Appearance'], ['privacy', '🔒', 'Privacy'], ...(admin ? [['admin', '🛡️', S.reqN ? `Admin (${S.reqN})` : 'Admin']] : [])];
   tab = tabs.some(t => t[0] === tab) ? tab : 'profile';
   dialog(`<div class="set"><nav class="set-tabs" aria-label="Settings">${tabs.map(([k, i, l]) => `<button data-st="${k}" class="${k === tab ? 'on' : ''}"><span>${i}</span>${l}</button>`).join('')}</nav><section class="set-main" id="set-main"><p class="dim">Loading…</p></section></div>`);
   S.setDirty = false;
@@ -968,9 +971,9 @@ async function openSettings(tab) {
     return;
   }
   if (tab === 'admin') {
-    const [groups, roster] = await Promise.all([sb.from('groups').select('*').order('position').order('name'), sb.rpc('admin_roster')]).then(rs => rs.map(must));
+    const [groups, roster, reqs] = await Promise.all([sb.from('groups').select('*').order('position').order('name'), sb.rpc('admin_roster'), sb.rpc('admin_signup_requests')]).then(rs => rs.map(must));
     const gone = roster.filter(r => r.status === 'removed');
-    main.innerHTML = `<h2>Admin</h2>${rolesHtml(groups, gone)}`;
+    main.innerHTML = `<h2>Admin</h2>${rolesHtml(groups, gone, reqs)}`;
     bindRoles(main, groups, async () => { await openSettings('admin'); guard(renderPeople); });
   }
 }
@@ -2065,6 +2068,10 @@ async function checkPending() {
     if (document.getElementById('people')) guard(renderPeople);
     if (grew) flash(n === 1 ? 'Someone is waiting for your approval: see People' : `${n} people are waiting for your approval: see People`);
   } catch (e) { /* a nicety; never break the page */ }
+  try {   // refused sign-ins waiting for Allow / Dismiss (Settings > Admin)
+    const r = must(await sb.rpc('admin_signup_requests')).length;
+    if (S.reqN !== r) { const grew = S.reqN !== undefined && r > S.reqN; S.reqN = r; if (grew) flash(r === 1 ? 'Someone tried to sign in and was refused: Settings > Admin to allow them' : `${r} sign-in requests are waiting: Settings > Admin`); }
+  } catch (e) { /* a nicety */ }
 }
 setInterval(checkPending, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkPending(); });

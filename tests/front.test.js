@@ -24,3 +24,9 @@ test('F3 a sign-in refusal from the server is shown as plain text, never as HTML
   assert.match(src, /el\.textContent = why/);
   assert.ok(!/auth-err[^\n]*innerHTML/.test(src));
 });
+
+test('F4 the Admin tab lists sign-in requests with Allow and Dismiss, wired to the two admin functions', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'app.js'), 'utf8');
+  for (const s of ['admin_signup_requests', 'dismiss_signup_request', 'data-req-allow', 'data-req-no']) assert.ok(src.includes(s), s);
+  assert.ok(/esc\(r\.email\)/.test(src), 'request email is shown through esc()');
+});
