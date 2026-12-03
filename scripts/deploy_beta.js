@@ -1,8 +1,8 @@
 // Row 16d: publish the current committed `main` as the BETA site (own repo + own address + the beta database + a red BETA ribbon).
-//   node scripts/deploy_beta.js        -> https://gapnapats.github.io/lab-portal-beta/
+//   node scripts/deploy_beta.js        -> https://sim-lab-portal-beta.github.io/lab-portal-beta/
 const cp = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const L = require('./release_lib.js');
-const root = path.join(__dirname, '..'), REPO = 'GapNapatS/lab-portal-beta', BETA_REF = 'gcaubicfljdwsjwdoxfh';
+const root = path.join(__dirname, '..'), REPO = 'SIM-Lab-Portal-Beta/lab-portal-beta', BETA_REF = 'gcaubicfljdwsjwdoxfh';
 const run = (cmd, args, o = {}) => cp.execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 28, shell: false, ...o });
 const git = (args, cwd = root) => run('git', args, { cwd });
 const anonKey = fs.readFileSync(path.join(os.homedir(), '.lab-portal', 'beta-anon.key'), 'utf8').trim();
@@ -27,4 +27,4 @@ git(['-c', 'user.name=lab-portal-beta', '-c', 'user.email=noreply@example.invali
 git(['push', '-f', `https://github.com/${REPO}.git`, 'main'], dir);
 if (!exists) { try { run('gh', ['api', '-X', 'POST', `repos/${REPO}/pages`, '-f', 'source[branch]=main', '-f', 'source[path]=/']); console.log('Pages enabled'); } catch (e) { console.log('Pages enable failed: ' + e.stderr); } }
 fs.rmSync(dir, { recursive: true, force: true });
-console.log('Beta published (' + sha + '): https://gapnapats.github.io/lab-portal-beta/');
+console.log('Beta published (' + sha + '): https://sim-lab-portal-beta.github.io/lab-portal-beta/');
