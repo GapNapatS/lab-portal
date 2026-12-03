@@ -7,7 +7,7 @@ const GS_WELCOME = 'Welcome to the lab';   // title of the example file in Files
 const GS_STEPS = [
   { k: 'profile', title: 'Fill in your personal information', hint: 'Your name, a nickname, a photo, anything you want the lab to know. You choose who sees what.', go: 'Open Settings' },
   { k: 'hello', title: 'Say hello in Chat', hint: 'Open Chat, go to General and say hello to everyone.', go: 'Go to Chat' },
-  { k: 'practice', title: 'Try a practice task', hint: 'Every task works like this: you write or attach your work and press Submit. This one is only practice. It goes nowhere and nobody is notified.' },
+  { k: 'practice', title: 'Try a practice task', hint: 'Most tasks ask you to attach a file and say what it is. Try it: pick any file from your device, describe it, press Submit. This one is only practice. The file is not uploaded and nobody is notified.' },
   { k: 'file', title: 'Open the Welcome file', hint: `Open Files, find “${GS_WELCOME}” and open it. It explains how the lab uses the portal.`, go: 'Go to Files' },
   { k: 'phone', title: 'Get notifications on your phone', hint: 'Optional. Your phone tells you when a task or message needs you.' },
 ];
@@ -28,12 +28,12 @@ function gsCardHtml(g, { always } = {}) {
     const tick = s.state === 'skipped' ? '⏭' : done ? '✅' : locked ? '🔒' : '⬜';
     let act = '';
     if (!done && !locked) {
-      if (def.k === 'practice') act = `<label class="dim" for="gs-pr">Write one sentence about yourself</label><textarea id="gs-pr" maxlength="500" rows="2"></textarea><p style="margin:6px 0 0"><button class="primary small" data-gs-practice>Submit</button></p>`;
+      if (def.k === 'practice') act = `<label class="dim" for="gs-pf">1. Attach any file (a photo, a PDF, anything)</label><input type="file" id="gs-pf"><label class="dim" for="gs-pr" style="display:block;margin-top:6px">2. Describe it in a sentence</label><textarea id="gs-pr" maxlength="300" rows="2"></textarea><p style="margin:6px 0 0"><button class="primary small" data-gs-practice>Submit</button></p>`;
       else if (def.k === 'phone') act = `<p style="margin:6px 0 0"><button class="primary small" data-gs-phone>Set it up</button> <button class="small" data-gs-skip>No thanks</button></p>`;
       else act = `<p style="margin:6px 0 0"><button class="primary small" data-gs-go="${def.k}">${def.go}</button> <button class="small" data-gs-did="${def.k}">I did it</button></p>`;
     }
     const meta = done ? `<span class="dim">${GS_WHO[s.how] || ''}${s.at ? ' · ' + fmt(s.at) : ''}</span>` : locked ? '<span class="dim">Opens after steps 1 to 4</span>' : '';
-    const note = def.k === 'practice' && s.note ? `<p class="dim" style="margin:4px 0 0">You wrote: “${esc(s.note)}”</p>` : '';
+    const note = def.k === 'practice' && s.note ? `<p class="dim" style="margin:4px 0 0">You sent: ${esc(s.note)}</p>` : '';
     return `<div class="gs-step ${done ? 'done' : ''}"><span class="gs-tick" aria-hidden="true">${tick}</span><div class="gs-body"><b class="gs-title">${i + 1}. ${esc(def.title)}</b> ${meta}
       ${done || locked ? '' : `<p class="dim" style="margin:2px 0 0">${esc(def.hint)}</p>`}${note}${act}</div></div>`;
   };
@@ -64,7 +64,9 @@ function gsBind(root) {
   root.querySelectorAll('[data-gs-did]').forEach(b => b.onclick = () => guard(async () => { must(await sb.rpc('mark_getting_started', { p_step: b.dataset.gsDid, p_how: 'self' })); flash('Ticked ✅'); refresh(); }));
   const pr = root.querySelector('[data-gs-practice]');
   if (pr) pr.onclick = () => guard(async () => {
-    const t = root.querySelector('#gs-pr').value.trim(); if (!t) throw new Error('Write a sentence first.');
+    const f = root.querySelector('#gs-pf').files[0], d = root.querySelector('#gs-pr').value.trim();
+    if (!f) throw new Error('Attach a file first.'); if (!d) throw new Error('Describe the file in a sentence.');
+    const kb = f.size < 1048576 ? Math.max(1, Math.round(f.size / 1024)) + ' KB' : (f.size / 1048576).toFixed(1) + ' MB', t = `${f.name.slice(0, 120)} (${kb}): ${d}`.slice(0, 500);
     must(await sb.rpc('mark_getting_started', { p_step: 'practice', p_how: 'self', p_note: t })); flash('Done. That is how every task works ✅'); refresh();
   });
   const ph = root.querySelector('[data-gs-phone]'); if (ph) ph.onclick = () => gsPhoneGuide();
