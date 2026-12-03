@@ -1,3 +1,4 @@
 # Lab Portal changelog
 - v0.1.0 (2026-12-03): first versioned release: the site exactly as it was live (m7i); stable/beta setup
 - v0.2.0 (2026-12-03): Notifications (bell, phone push), Fill & Sign editor rework, security fixes
+- v0.3.0 (2026-12-03): Design pass: News text fix, dark-mode contrast, toasts above dialogs, card status control, task urgency order, bell list, plain errors, phone Files views, test data cleared
