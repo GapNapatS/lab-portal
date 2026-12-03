@@ -62,3 +62,13 @@ test('NF7 every database object the front end calls exists in a migration', () =
     assert.ok(notify.includes(n), n + ' used by notify.js'); assert.ok(mig.includes(n), n + ' in a migration');
   }
 });
+
+const css = rd('style.css');
+test('NF8 phone fixes (Gap 3 Dec): signature tool never dead, pad inside the editor, toolbar + Save pinned on top, outside click closes, tap blocked while a notification target loads', () => {
+  assert.ok(!/if \(k === 'sig' && !img\) b\.disabled = true/.test(app), 'the signature button must not be disabled when no signature is saved');
+  assert.match(app, /id="fs-pad"/); assert.match(app, /saveSigBlob\(/); assert.match(app, /function padCanvas/);
+  const bar = app.slice(app.indexOf('id="fs-bar"'), app.indexOf('id="fs-hint"')); assert.ok(bar.includes('id="fs-save"'), 'Save sits in the top bar');
+  assert.ok(/\.fs-pages\{flex:1/.test(css) && !/\.fs-bar\{[^}]*position:sticky/.test(css), 'only the pages scroll; the bar stays on top');
+  assert.match(app, /e\.target === d && \(e\.clientX < r\.left/, 'backdrop click closes the pop-up');
+  assert.match(notify, /id = 'busy'/); assert.match(notify, /finally \{ busy\.remove\(\)/); assert.match(css, /#busy\{position:fixed/);
+});

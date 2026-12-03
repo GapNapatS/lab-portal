@@ -33,6 +33,9 @@ async function guard(fn) { try { await fn(); } catch (e) { console.error(e); fla
 document.addEventListener('click', (e) => { if (e.target.id === 'dlg-close' && S.setDirty && document.querySelector('.set') && !confirm('You have unsaved changes. Close without saving?')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 function dialog(html) { document.getElementById('dlg-body').innerHTML = html; document.getElementById('dlg').showModal(); }
 document.getElementById('dlg-close').onclick = () => document.getElementById('dlg').close();
+// a click on the dimmed area outside a pop-up closes it (Gap, 3 Dec); only when the press AND the click both landed outside the box, so a drag that ends outside does not close it
+(() => { const d = document.getElementById('dlg'); let downOut = false; const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  d.addEventListener('pointerdown', (e) => { downOut = outside(e); }); d.addEventListener('click', (e) => { if (downOut && outside(e)) d.close(); downOut = false; }); })();
 
 // ---------- sign-in ----------
 function signedOut() {
@@ -1961,6 +1964,22 @@ function sigNew() {
     } finally { b.disabled = false; }
   });
 }
+// finger/mouse drawing on a transparent canvas (used by the My signature dialog and by the pad inside the fill-and-sign editor)
+function padCanvas(cv) {
+  const g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false;
+  const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
+  cv.onpointermove = (e) => { if (!down) return; const [x, y] = pt(e); g.lineTo(x, y); g.stroke(); };
+  cv.onpointerup = () => { down = false; };
+  return { hasInk: () => ink, clear: () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; }, blob: () => new Promise(ok => cv.toBlob(ok, 'image/png')) };
+}
+// upload under a NEW name first, then remove the older ones: remove-then-upload left a gap where the image did not exist,
+// and storage caches the same path for an hour, so it "vanished, then reappeared" (Gap 2 Dec)
+async function saveSigBlob(blob) {
+  must(await sb.storage.from('signatures').upload(`admin/signature-${Date.now()}.png`, blob, { contentType: 'image/png' }));
+  const old = (await sigNames()).slice(1); if (old.length) await sb.storage.from('signatures').remove(old.map(n => 'admin/' + n));
+  S.sigImg = null;
+}
 // the admin's signature image: draw it once, stored where only the admin can read it
 async function sigPad() {
   dialog(`<h2>My signature</h2><p class="dim">Sign with your finger or mouse. It is saved privately and used when you place it on a PDF.</p>
@@ -1972,23 +1991,12 @@ async function sigPad() {
     if (!buf) { el.textContent = 'No signature saved yet.'; return; }
     el.innerHTML = 'Saved now (drawing a new one replaces it):<br><img alt="saved signature" style="max-width:260px;max-height:90px;background:#fff;border:1px solid var(--line);border-radius:6px;padding:4px">';
     el.querySelector('img').src = URL.createObjectURL(new Blob([buf], { type: 'image/png' })); }).catch(() => { const el = document.getElementById('sp-cur'); if (el) el.textContent = 'Could not check the saved signature.'; });
-  const cv = document.getElementById('sp'), g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false;
-  const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-  cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
-  cv.onpointermove = (e) => { if (!down) return; const [x, y] = pt(e); g.lineTo(x, y); g.stroke(); };
-  cv.onpointerup = () => { down = false; };
-  document.getElementById('sp-clear').onclick = () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; };
-  const store = async (blob) => {
-    // upload under a NEW name first, then remove the older ones: remove-then-upload left a gap where the image did not exist,
-    // and storage caches the same path for an hour, so it "vanished, then reappeared" (Gap 2 Dec)
-    must(await sb.storage.from('signatures').upload(`admin/signature-${Date.now()}.png`, blob, { contentType: 'image/png' }));
-    const old = (await sigNames()).slice(1); if (old.length) await sb.storage.from('signatures').remove(old.map(n => 'admin/' + n));
-    S.sigImg = null; document.getElementById('dlg').close(); flash('Signature saved ✅');
-  };
-  document.getElementById('sp-save').onclick = () => guard(async () => { if (!ink) throw new Error('Draw your signature first.');
+  const pad = padCanvas(document.getElementById('sp'));
+  document.getElementById('sp-clear').onclick = pad.clear;
+  document.getElementById('sp-save').onclick = () => guard(async () => { if (!pad.hasInk()) throw new Error('Draw your signature first.');
     // the pad is transparent where nothing is drawn, so the PNG sits cleanly on the page
-    await store(await new Promise(ok => cv.toBlob(ok, 'image/png'))); });
-  document.getElementById('sp-up').onchange = (e) => guard(async () => { const f = e.target.files[0]; if (f) await store(f); });
+    await saveSigBlob(await pad.blob()); document.getElementById('dlg').close(); flash('Signature saved ✅'); });
+  document.getElementById('sp-up').onchange = (e) => guard(async () => { const f = e.target.files[0]; if (f) { await saveSigBlob(f); document.getElementById('dlg').close(); flash('Signature saved ✅'); } });
 }
 // stored signature files, newest first (signature-<time>.png; the old fixed name signature.png counts as oldest)
 async function sigNames() {
@@ -2011,14 +2019,14 @@ async function sigSign(r, names) {
   await pdfTools();
   const FSg = window.FillSign;
   if (!FSg) throw new Error('The editor file did not load. Reload the page.');
-  const img = await sigImage().catch(() => null);
+  let img = await sigImage().catch(() => null);
   const u = must(await sb.storage.from('signatures').createSignedUrl(r.file_path, 300)).signedUrl;
   const resp = await fetch(u); if (!resp.ok) throw new Error('Could not download the file (' + resp.status + ').');
   const bytes = new Uint8Array(await resp.arrayBuffer());
   if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be filled or signed. Decline it and ask the sender to send a real PDF.');
   const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false }).promise;
-  const imgUrl = img ? URL.createObjectURL(new Blob([img], { type: 'image/png' })) : null;
-  const TOOLS = [['select', '➤', 'Select and move'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Check'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot'], ['line', '─', 'Line (strike out or underline)'], ['sig', '✍', img ? 'My signature' : 'Draw your signature first (Signatures > My signature image)']];
+  let imgUrl = img ? URL.createObjectURL(new Blob([img], { type: 'image/png' })) : null;
+  const TOOLS = [['select', '➤', 'Select and move'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Check'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot'], ['line', '─', 'Line (strike out or underline)'], ['sig', '✍', 'My signature (draw it here the first time)']];
   let justPlaced = false, items = [], sel = -1, tool = 'select', dfmt = 'en', dirty = false;
   const hist = FSg.history(100), last = { text: .022, check: .028, cross: .028, dot: .02, line: .14, sig: .22 }, pageEls = [];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), SVGNS = 'http://www.w3.org/2000/svg';
@@ -2031,10 +2039,12 @@ async function sigSign(r, names) {
     <div class="fs-bar" id="fs-bar"><span id="fs-tools" class="row" style="flex:0;gap:4px"></span>
       <select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
       <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-      <span id="fs-selbar" class="row" style="flex:0;gap:4px" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑</button></span></div>
+      <span id="fs-selbar" class="row" style="flex:0;gap:4px" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑</button></span>
+      <button class="primary small" id="fs-save" style="margin-left:auto">Save and send back</button></div>
     <p class="dim fs-hint" id="fs-hint"></p>
-    <div class="fs-pages" id="fs-pages"></div>
-    <p class="row" style="flex:0"><button class="primary" id="fs-save">Save and send back</button></p></div>`);
+    <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
+      <canvas id="fs-padc" width="520" height="160"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
+    <div class="fs-pages" id="fs-pages"></div></div>`);
   const dlg = document.getElementById('dlg'), pagesBox = document.getElementById('fs-pages'), $q = (id) => document.getElementById(id);
   let escAt = 0;
   const onCancel = (e) => { if (Date.now() - escAt < 400) e.preventDefault(); };   // an Esc that only ended typing in a text box
@@ -2047,7 +2057,11 @@ async function sigSign(r, names) {
     check: 'Click to place a check mark.', cross: 'Click to place a cross.', dot: 'Click to place a dot (for round boxes).', line: 'Click to place a line; stretch it with the corner handle.', sig: 'Click where your signature goes.' };
   const toolBtns = $q('fs-tools');
   TOOLS.forEach(([k, ic, tip]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic; b.title = tip; b.setAttribute('aria-label', tip);
-    if (k === 'sig' && !img) b.disabled = true; b.onclick = () => setTool(tool === k && k !== 'select' ? 'select' : k); toolBtns.appendChild(b); });
+    b.onclick = () => { if (k === 'sig' && !img) { showPad(); return; } hidePad(); setTool(tool === k && k !== 'select' ? 'select' : k); }; toolBtns.appendChild(b); });
+  let padC = null; const hidePad = () => { $q('fs-pad').hidden = true; };
+  const showPad = () => { $q('fs-pad').hidden = false; if (!padC) { padC = padCanvas($q('fs-padc')); $q('fs-padclear').onclick = padC.clear; $q('fs-padx').onclick = hidePad;
+    $q('fs-padok').onclick = () => guard(async () => { if (!padC.hasInk()) throw new Error('Draw your signature first.'); const b = await padC.blob(); await saveSigBlob(b); img = await b.arrayBuffer(); S.sigImg = img;
+      imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' })); hidePad(); padC.clear(); setTool('sig'); flash('Signature saved ✅'); }); } };
   const setTool = (k) => { tool = k; toolBtns.querySelectorAll('.fs-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k)); pagesBox.classList.toggle('placing', k !== 'select'); $q('fs-hint').textContent = hints[k]; };
   const touch = () => { dirty = true; };
   const snap = () => { hist.push(items); touch(); };

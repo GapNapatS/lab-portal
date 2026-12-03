@@ -79,7 +79,9 @@ async function notifyGo(target) {
   const [type, id] = String(target).split(':');
   if (!/^[0-9a-f-]{36}$/.test(id || '')) return;
   if (!S.me) { NOTE.pending = target; return; }
-  await guard(async () => {
+  // the page below is not ready until the target has loaded: block taps meanwhile (Gap, 3 Dec: he could press things during the delay)
+  const busy = document.createElement('div'); busy.id = 'busy'; busy.innerHTML = '<span>Opening…</span>'; document.body.appendChild(busy);
+  try { await guard(async () => {
     if (type === 'chan') { S.tab = 'chat'; S.chan = id; S.compose = null; render(); }
     else if (type === 'sig') {   // the request itself: the admin lands straight in the fill-and-sign screen for that PDF; anyone else on the Signatures list
       S.tab = 'tasks'; S.compose = null; render(); scrollTo(0, 0);
@@ -95,7 +97,7 @@ async function notifyGo(target) {
       if (d.tasks.some(t => t.id === id)) { S.tab = 'projects'; S.compose = null; render(); await openCard(id, d); }
       else { S.tab = 'tasks'; S.taskView = 'mine'; S.compose = null; render(); }
     }
-  });
+  }); } finally { busy.remove(); }
 }
 
 // ---------- phone notifications (web push) ----------
