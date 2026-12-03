@@ -28,6 +28,7 @@ test('NB1 a person reads only their own bell list, cannot write rows, can only m
 }));
 
 test('NB2 push subscriptions: own insert/read/delete only; https endpoint only; one row per endpoint', () => withTx(async ({ as, root }) => {
+  await root('delete from public.push_subscriptions'); await root('delete from private.push_enabled_log');   // beta holds the real admin's phone; the rolled-back transaction starts from empty
   const ins = (who, ep = EP) => as(who, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [who, ep, 'p'.repeat(20), 'a'.repeat(10)]);
   await ins(U.m1);
   await assert.rejects(as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m2, EP + '2', 'p'.repeat(20), 'a'.repeat(10)]), 'cannot enrol someone else');
@@ -40,6 +41,7 @@ test('NB2 push subscriptions: own insert/read/delete only; https endpoint only; 
 }));
 
 test('NB3 a private log keeps who ever turned push on, even after they turn it off; members cannot read it', () => withTx(async ({ as, root }) => {
+  await root('delete from public.push_subscriptions'); await root('delete from private.push_enabled_log');   // beta holds the real admin's phone; the rolled-back transaction starts from empty
   await as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m1, EP, 'p'.repeat(20), 'a'.repeat(10)]);
   await as(U.m1, 'delete from public.push_subscriptions');
   const r = await root('select member_id, first_enabled_at from private.push_enabled_log');
@@ -175,6 +177,7 @@ test('NB13 snooze a signature: default 2 days, own choice allowed; admin only; o
 
 // ---------- the call to the sender ----------
 test('NB14 an instant event calls the sender once when the sender is configured, and quietly does nothing when it is not', () => withTx(async ({ as, root }) => {
+  await root('delete from private.push_config');   // beta is configured for real; this test starts unconfigured (rolled back)
   const sub = () => as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'work')", [P.p2, T.t1, U.m1]);
   const queued = () => n(root, "select count(*) n from net.http_request_queue where url like 'https://sender.example.test/%'");
   await sub();

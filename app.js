@@ -1975,7 +1975,12 @@ function padCanvas(cv) {
   cv.onpointermove = (e) => { if (!down) return; const co = e.getCoalescedEvents ? e.getCoalescedEvents() : []; for (const ev of co.length ? co : [e]) {
     const p = pt(ev), m = [(p0[0] + p[0]) / 2, (p0[1] + p[1]) / 2]; g.beginPath(); g.moveTo(mid[0], mid[1]); g.quadraticCurveTo(p0[0], p0[1], m[0], m[1]); g.stroke(); p0 = p; mid = m; } };
   cv.onpointerup = () => { if (down && p0) { g.beginPath(); g.moveTo(mid[0], mid[1]); g.lineTo(p0[0], p0[1]); g.stroke(); } down = false; };
-  return { hasInk: () => ink, clear: () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; }, blob: () => new Promise(ok => cv.toBlob(ok, 'image/png')) };
+  return { hasInk: () => ink, clear: () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; }, blob: () => { // crop to the ink (plus a margin) so the signature has no empty edges and sizes predictably on the page
+    const w = cv.width, h = cv.height, d = g.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = 0, y1 = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    const m = 10; x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(w - 1, x1 + m); y1 = Math.min(h - 1, y1 + m);
+    const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1; o.getContext('2d').drawImage(cv, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+    return new Promise(ok => o.toBlob(ok, 'image/png')); } };
 }
 // upload under a NEW name first, then remove the older ones: remove-then-upload left a gap where the image did not exist,
 // and storage caches the same path for an hour, so it "vanished, then reappeared" (Gap 2 Dec)
@@ -1987,7 +1992,7 @@ async function saveSigBlob(blob) {
 // the admin's signature image: draw it once, stored where only the admin can read it
 async function sigPad() {
   dialog(`<h2>My signature</h2><p class="dim">Sign with your finger or mouse. It is saved privately and used when you place it on a PDF.</p>
-    <canvas id="sp" width="520" height="180" style="width:100%;max-width:520px;border:1px dashed var(--line);border-radius:8px;touch-action:none;background:#fff"></canvas>
+    <canvas id="sp" width="520" height="260" style="width:100%;max-width:520px;border:1px dashed var(--line);border-radius:8px;touch-action:none;background:#fff"></canvas>
     <p class="row" style="flex:0"><button class="primary" id="sp-save">Save</button><button id="sp-clear">Clear</button><label class="attach-btn" style="margin:0">Or upload a PNG<input type="file" id="sp-up" accept="image/png" hidden></label></p>`);
   // show the signature that is saved now, so it never looks like it is gone (Gap, 2 Dec: "still disappears")
   document.getElementById('dlg-body').querySelector('p.dim').insertAdjacentHTML('afterend', '<div id="sp-cur" class="dim" style="margin:6px 0">Checking your saved signature…</div>');
@@ -2047,7 +2052,7 @@ async function sigSign(r, names) {
       <button class="primary small" id="fs-save" style="margin-left:auto">Save and send back</button></div>
     <p class="dim fs-hint" id="fs-hint"></p>
     <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
-      <canvas id="fs-padc" width="520" height="160"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
+      <canvas id="fs-padc" width="520" height="240"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
     <div class="fs-pages" id="fs-pages"></div></div>`);
   const dlg = document.getElementById('dlg'), pagesBox = document.getElementById('fs-pages'), $q = (id) => document.getElementById(id);
   let escAt = 0;

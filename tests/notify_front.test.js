@@ -81,3 +81,7 @@ test('NF9 phone fixes round 2 (Gap 3 Dec): toolbar buttons do not stretch, line 
   assert.match(html, /maximum-scale=1,user-scalable=no/); assert.match(app, /gesturestart/);
   for (const w of ['Date', 'Tick', 'Sign']) assert.ok(app.includes("'" + w + "']"), 'tool label ' + w);
 });
+
+test('NF10 the signature is cropped to its ink and the pad is tall enough for a big stroke', () => {
+  assert.match(app, /crop to the ink/); assert.match(app, /id="fs-padc" width="520" height="240"/);
+});
