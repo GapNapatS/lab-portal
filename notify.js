@@ -81,7 +81,14 @@ async function notifyGo(target) {
   if (!S.me) { NOTE.pending = target; return; }
   await guard(async () => {
     if (type === 'chan') { S.tab = 'chat'; S.chan = id; S.compose = null; render(); }
-    else if (type === 'sig') { S.tab = 'tasks'; S.compose = null; render(); scrollTo(0, 0); }
+    else if (type === 'sig') {   // the request itself: the admin lands straight in the fill-and-sign screen for that PDF; anyone else on the Signatures list
+      S.tab = 'tasks'; S.compose = null; render(); scrollTo(0, 0);
+      const r = (await sb.from('signature_requests').select('*').eq('id', id).maybeSingle()).data;
+      if (r && r.status === 'pending' && isAdmin()) {
+        const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
+        await sigSign(r, names);
+      }
+    }
     else if (type === 'moves') await moveDecisionDialog(id);
     else if (type === 'task') {
       const d = await loadProjects();
