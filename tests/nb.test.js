@@ -263,3 +263,9 @@ test('NB18 anonymous callers cannot run any of the new functions', () => withTx(
   }
   assert.equal((await root("select count(*)::int n from pg_proc p join pg_namespace s on s.oid = p.pronamespace where s.nspname = 'private' and p.proname like 'tg\\_clear\\_%' and has_function_privilege('anon', p.oid, 'execute')"))[0].n, 0, 'trigger helpers closed too');
 }));
+
+test('NB19 the 5-minute reminder job runs inside the database (pg_cron calls the notify-cron function); nobody outside can start it', () => withTx(async ({ root }) => {
+  assert.equal((await root("select count(*)::int n from cron.job where jobname = 'notify-cron' and schedule = '*/5 * * * *'"))[0].n, 1);
+  assert.equal((await root("select has_function_privilege('anon', 'private.kick_cron()', 'execute') a, has_function_privilege('authenticated', 'private.kick_cron()', 'execute') b"))[0].a, false);
+  assert.equal((await root("select has_function_privilege('authenticated', 'private.kick_cron()', 'execute') b"))[0].b, false);
+}));

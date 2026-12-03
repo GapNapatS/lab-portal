@@ -65,3 +65,7 @@ test('WP6 the Edge Function\'s copy of the rules is the generated copy of script
   const S = require('../scripts/sync_function_rules.js'), fs = require('fs');
   assert.equal(fs.readFileSync(S.dst, 'utf8'), S.build());
 });
+test('WP7 the Edge Function cron plan is the generated copy of scripts/notify_cron_lib.js', () => {
+  const S = require('../scripts/sync_function_rules.js'), fs = require('fs');
+  assert.equal(fs.readFileSync(S.dst2, 'utf8'), S.build2()); assert.match(fs.readFileSync(S.dst2, 'utf8'), /import \* as R from '\.\/notify_rules\.mjs'/);
+});
