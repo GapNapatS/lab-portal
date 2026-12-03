@@ -64,7 +64,7 @@ function fillBell() {
     ${on === 'off' && LAB.vapidKey ? '<div class="bell-push"><button class="small primary" id="bell-enable">🔔 Get notifications on this phone</button></div>' : ''}
     ${on === 'ios-install' ? '<p class="dim bell-push">To get notifications on an iPhone: tap Share, then “Add to Home Screen”, and open the portal from there.</p>' : ''}
     <ul class="bell-list">${NOTE.list.length ? NOTE.list.map(n => { const k = NKIND[n.kind] || ['🔔', 'Update'];
-      return `<li><button class="bell-item ${n.read_at ? '' : 'unread'}" data-bn="${n.id}"><span class="bi">${k[0]}</span><span><b>${esc(k[1])}</b><br><span class="dim">${esc(n.title)} · ${fmt(n.created_at)}</span></span></button></li>`; }).join('')
+      return `<li><button class="bell-item ${n.read_at ? '' : 'unread'}" data-bn="${n.id}"><span class="bi">${k[0]}</span><span><b>${esc(n.title)}</b><br><span class="dim">${esc(k[1])} · ${fmt(n.created_at)}</span></span></button></li>`; }).join('')
       : '<li class="dim" style="padding:10px">Nothing yet.</li>'}</ul>
     <p class="bell-foot"><button class="small" id="bell-set">Notification settings</button></p>`;
   const r = document.getElementById('bell-read'); if (r) r.onclick = () => guard(markAllRead);
@@ -172,6 +172,7 @@ async function settingsNotifications(main) {
     <p><button class="primary" id="ns-save">Save</button></p>`;
   const on = document.getElementById('ns-on'); if (on) on.onclick = () => guard(async () => { await enablePush(); settingsNotifications(main); });
   const off = document.getElementById('ns-off'); if (off) off.onclick = () => guard(async () => { await notifyForgetDevice(); settingsNotifications(main); });
+  const qsync = () => { const q = document.getElementById('ns-qon').checked; document.getElementById('ns-qs').disabled = !q; document.getElementById('ns-qe').disabled = !q; }; document.getElementById('ns-qon').onchange = qsync; qsync();
   document.getElementById('ns-save').onclick = () => guard(async () => {
     const qon = document.getElementById('ns-qon').checked;
     const row = { tz: document.getElementById('ns-tz').value, quiet_start: qon ? document.getElementById('ns-qs').value : '00:00', quiet_end: qon ? document.getElementById('ns-qe').value : '00:00', weekends: document.getElementById('ns-we').checked };

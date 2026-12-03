@@ -28,12 +28,31 @@ const isLead = () => !preview() && S.leadOf.length > 0;
 const myGroupIds = (gm) => preview() ? S.viewAs.groups : gm.filter(r => r.member_id === S.user.id).map(r => r.group_id);
 const seesGroup = (gid) => !gid || !preview() || S.viewAs.groups.includes(gid);
 function must({ data, error }) { if (error) throw error; return data; }
-function flash(msg, err) { const d = document.createElement('div'); d.className = 'msg' + (err ? ' err' : ''); d.textContent = msg; $app.prepend(d); setTimeout(() => d.remove(), 6000); }
-async function guard(fn) { try { await fn(); } catch (e) { console.error(e); flash(e.message || String(e), true); } }
-document.addEventListener('click', (e) => { if (e.target.id === 'dlg-close' && S.setDirty && document.querySelector('.set') && !confirm('You have unsaved changes. Close without saving?')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-function dialog(html) { document.getElementById('dlg-body').innerHTML = html; document.getElementById('dlg').showModal(); }
+// toasts sit above any open dialog; successes fade after 4 s, errors stay until dismissed (design review C1, C17)
+function flash(msg, err) {
+  const host = document.querySelector('dialog[open]') || document.body;
+  let box = host.querySelector(':scope > .toasts'); if (!box) { box = document.createElement('div'); box.className = 'toasts'; host.appendChild(box); }
+  const d = document.createElement('div'); d.className = 'toast' + (err ? ' err' : ''); d.setAttribute('role', err ? 'alert' : 'status');
+  const t = document.createElement('span'); t.textContent = msg; d.append(t);
+  if (err) { const x = document.createElement('button'); x.className = 'toast-x'; x.setAttribute('aria-label', 'Dismiss'); x.textContent = '✕'; x.onclick = () => d.remove(); d.append(x); } else setTimeout(() => d.remove(), 4000);
+  box.append(d);
+}
+// students should not read database text (design review C18); our own sentences pass through unchanged
+function friendly(e) {
+  const m = (e && e.message) || String(e);
+  if (/row-level security|permission denied|not authorized|not allowed/i.test(m)) return "You don't have permission to do that.";
+  if (/failed to fetch|networkerror|load failed|network request/i.test(m)) return "Couldn't reach the server. Check your connection and try again.";
+  if (/duplicate key|already exists/i.test(m)) return 'That already exists.';
+  if (/jwt|token.*expired|refresh_token/i.test(m)) return 'Your sign-in expired. Reload the page and sign in again.';
+  if (/violates|constraint|column|relation|syntax|PGRST|schema cache|null value/i.test(m)) return 'Something went wrong. Try again, and tell Gap if it keeps happening.';
+  return m;
+}
+async function guard(fn) { try { await fn(); } catch (e) { console.error(e); flash(friendly(e), true); } }
+document.addEventListener('click', (e) => { if ((e.target.id === 'dlg-close' || e.target.id === 'dlg-x') && S.setDirty && document.querySelector('.set') && !confirm('You have unsaved changes. Close without saving?')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+function dialog(html) { document.querySelectorAll('#dlg > .toasts').forEach(x => x.remove()); document.getElementById('dlg-body').innerHTML = html; document.getElementById('dlg').showModal(); }
 ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, (e) => e.preventDefault()));   // iOS pinch zoom off (Gap, 3 Dec)
 document.getElementById('dlg-close').onclick = () => document.getElementById('dlg').close();
+document.getElementById('dlg-x').onclick = () => document.getElementById('dlg').close();
 // a click on the dimmed area outside a pop-up closes it (Gap, 3 Dec); only when the press AND the click both landed outside the box, so a drag that ends outside does not close it
 (() => { const d = document.getElementById('dlg'); let downOut = false; const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
   d.addEventListener('pointerdown', (e) => { downOut = outside(e); }); d.addEventListener('click', (e) => { if (downOut && outside(e)) d.close(); downOut = false; }); })();
@@ -47,7 +66,7 @@ function signedOut() {
     <button id="gmail">Sign in with Google (personal Gmail)</button>
     <p class="dim">Use the same account every time: your tasks and submissions belong to the account you joined with.</p>
     <p class="dim">Before you sign in, read how the lab handles your data: <a href="privacy.html">privacy notice</a>.</p>
-    <p id="auth-err" class="dim" role="alert" hidden style="color:#b3261e"></p></div>`;
+    <p id="auth-err" class="msg err" role="alert" hidden></p></div>`;
   // Sign-up refused by the server (invite-only): the reason comes back in the address; show it as plain text, then clean the address
   const ap = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, '')), why = ap.get('error_description') || (ap.get('error') ? 'Sign-in did not work. Try again.' : '');
   if (why) { const el = document.getElementById('auth-err'); el.textContent = why.slice(0, 300); el.hidden = false; history.replaceState(null, '', location.origin + location.pathname); }
@@ -200,10 +219,15 @@ async function viewMine(box = $view()) {
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
   if (my !== S.seq) return;
   if (!mine.length) { box.innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
+  // most urgent first: something missing, then the nearest deadline, then everything already handled (design review A13)
+  const mySubs = new Set(subs.filter(s => s.member_id === S.user.id).map(s => s.part_id));
+  const rank = (t) => { const open = d.parts.filter(p => p.task_id === t.id && !mySubs.has(p.id)); const gone = open.filter(p => Date.now() > new Date(p.deadline)); const next = open.filter(p => Date.now() <= new Date(p.deadline)).map(p => +new Date(p.deadline)).sort((a, b) => a - b)[0];
+    return gone.length ? [0, Math.min(...gone.map(p => +new Date(p.deadline)))] : next ? [1, next] : [2, 0]; };
+  mine.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
   box.innerHTML = mine.map(t => {
     const ps = d.parts.filter(p => p.task_id === t.id);
     return `<div class="card"><h2>${esc(t.title)}</h2>
-      <p>${t.status === 'closed' ? '<span class="chip">closed</span>' : ''}${t.mode === 'group' ? '<span class="chip">group task: your group sees each other\'s work</span>' : ''}</p>
+      <p>${t.status === 'closed' ? '<span class="chip">closed</span>' : ''}${t.mode === 'group' ? '<span class="chip" title="Your group sees each other\'s work">Group task</span>' : ''}</p>
       ${t.brief ? `<pre class="text">${esc(t.brief)}</pre>` : ''}
       ${safeUrl(t.brief_url) ? `<p><a href="${esc(safeUrl(t.brief_url))}" target="_blank" rel="noopener noreferrer">Open the brief</a></p>` : ''}
       ${ps.map(p => partBlock(t, p, subs, names)).join('')}</div>`;
@@ -222,11 +246,11 @@ function partBlock(t, p, subs, names) {
       <span class="dim">due ${fmt(p.deadline)} · <span class="s-${st}">${ICON[st]} ${latest ? 'submitted ' + LABEL[st] : LABEL[st]}</span></span></div>
     ${mineSubs.length ? `<ul class="list">${mineSubs.map((s, i) => `<li>${i === 0 ? '<b>Latest</b>' : 'Earlier'} · ${fmt(s.submitted_at)} · ${subLink(s)}</li>`).join('')}</ul>` : ''}
     ${others.length ? `<p class="dim" style="margin:8px 0 0">Your group:</p><ul class="list">${others.map(s => `<li>${esc(names[s.member_id] || '?')} · ${fmt(s.submitted_at)} · ${subLink(s)}</li>`).join('')}</ul>` : ''}
-    ${can && !preview() ? `<p style="margin:6px 0 0"><button class="small" data-move="${p.id}" data-dl="${esc(p.deadline)}">📅 Ask to move this deadline</button></p>` : ''}
-    ${can ? `<details style="margin-top:8px"><summary>${latest ? 'Submit a new version' : 'Submit'}</summary>
+    ${can ? `<details class="submit-box" style="margin-top:8px"><summary>${latest ? 'Submit a new version' : 'Submit'}</summary>
       <label>Text (optional if you attach a file)</label><textarea data-text="${p.id}"></textarea>
       <label>File (up to 20 MB; bigger files: paste a Drive link in the text box)</label><input type="file" data-file="${p.id}">
-      <p><button class="primary" data-submit="${p.id}" data-task="${t.id}">Submit</button></p></details>` : ''}</div>`;
+      <p><button class="primary" data-submit="${p.id}" data-task="${t.id}">Submit</button></p></details>` : ''}
+    ${can && !preview() ? `<p style="margin:6px 0 0"><button class="linkbtn" data-move="${p.id}" data-dl="${esc(p.deadline)}">Ask to move this deadline</button></p>` : ''}</div>`;
 }
 const subLink = (s) => `<a href="#" data-open="${s.id}">${s.file_path ? esc(s.file_name || 'file') : 'text'}</a>${s.file_path && s.text ? ' + text' : ''}`;
 
@@ -474,14 +498,15 @@ async function openCard(id, d) {
     ${partRows ? `<ul class="list">${partRows}</ul>` : ''}
     ${assigned && c.ps.length ? '<p><button class="small" id="cd-submit">Open in My tasks to submit</button></p>' : ''}
     ${ev}
-    ${canDone && !t.done_at ? `<details class="done-form" ${t.owner_id === meId() ? 'open' : ''}><summary><b>${boss && c.sent ? 'Mark checked' : 'Mark done'}</b></summary>
+    ${canDone && !t.done_at ? `<details class="done-form submit-box" ${(t.owner_id === meId() || (boss && c.sent)) ? 'open' : ''}><summary><b>${boss && c.sent ? 'Mark checked' : 'Mark done'}</b></summary>
       <p class="dim">${boss ? 'Evidence is optional for you.' : 'Add your evidence: a note, a link or a file (at least one).'}</p>
       <label>Note</label><textarea id="cd-note" maxlength="4000" placeholder="What was done, where it is"></textarea>
       <label>Link</label><input id="cd-url" placeholder="https://…">
       <label>File (up to 20 MB)</label><input type="file" id="cd-fileup">
       <p><button class="primary" id="cd-done">${boss && c.sent ? 'Mark checked' : 'Mark done'}</button></p></details>` : ''}
     ${t.done_at && (boss || t.owner_id === meId()) && !preview() ? '<p><button class="small" id="cd-reopen">Reopen</button></p>' : ''}
-    ${isAdmin() ? `<p class="row" style="flex:0">${t.status !== 'open' ? '<button class="small" id="cd-st-open">Open it (people see it)</button>' : ''}${t.status === 'open' ? '<button class="small" id="cd-st-closed">Close (no more submissions)</button>' : ''}${t.status !== 'draft' ? '<button class="small" id="cd-st-draft">Back to draft (hide)</button>' : ''}</p>
+    ${isAdmin() ? `<p class="dim" style="margin:10px 0 0">Status: Draft = only you see it · Open = members can submit · Closed = visible, no more submissions</p>
+    <div class="seg" role="group" aria-label="Task status"><button id="cd-st-draft" class="${t.status === 'draft' ? 'on' : ''}">Draft</button><button id="cd-st-open" class="${t.status === 'open' ? 'on' : ''}">Open</button><button id="cd-st-closed" class="${t.status === 'closed' ? 'on' : ''}">Closed</button></div>
     <p class="row" style="flex:0"><button class="small" id="cd-edit">✏️ Edit card</button><button class="small" id="cd-parts">Parts and people</button></p>` : ''}`);
   const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
   document.querySelectorAll('#dlg [data-sub]').forEach(el => el.onclick = () => guard(() => openSub(el.dataset.sub)));
@@ -615,7 +640,7 @@ async function renderPeople() {
   const isLeadAny = (p) => p.groups.some(x => x.is_lead);
   const row = (p) => { const t = topRole(p, groups);
     return `<button class="person" data-person="${p.id}"><span class="av-wrap"><span class="avatar" style="background:hsl(${hue(p.id)} 45% 45%)">${avInner(p.id, p.name)}</span><i class="pres" data-pres="${p.id}"></i></span>
-      <span class="pname" style="${t ? `color:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
+      <span class="pname" style="${t ? `--rc:${t.color}` : ''}">${esc(p.name)}</span>${isLeadAny(p) ? '<span class="tag" title="Lead">👑</span>' : ''}</button>`; };
   const linkOpts = invited.length ? `<option value="">New person</option>${invited.map(r => `<option value="${r.id}">This is ${esc(r.name)}</option>`).join('')}` : '';
   box.innerHTML = `<div class="people-head"><span>People — ${people.length} · <span id="pp-online"></span></span><button id="pp-x" title="Hide panel" aria-label="Hide people panel">${phone() ? '✕' : '»'}</button></div>
     ${isAdmin() && !preview() && S.reqN ? `<button class="req-link" id="req-open">🔔 ${S.reqN} sign-in request${S.reqN === 1 ? '' : 's'} waiting: review in Settings</button>` : ''}
@@ -814,7 +839,7 @@ async function viewNews() {
         <div id="n-thumbs" class="thumbs"></div>
         <div class="c-row"><label class="attach-btn">🖼️ Photos<input type="file" id="n-photos" accept="image/*" multiple hidden></label>
           ${targetSelect('n-to', L.groups)}</div>
-        <label class="check"><input type="checkbox" id="n-email" checked> Also email it (sending starts with M4)</label>
+        <input type="checkbox" id="n-email" hidden>
         <div class="c-row end"><button id="n-cancel">Cancel</button><button class="primary" id="n-post">Post</button></div></div></div>` : '';
   if (my !== S.seq) return;
   $view().innerHTML = composer + (items.length ? (fresh.length ? '<div class="news-sep new">New for you</div>' + fresh.map(card).join('') : '') + '<div class="news-sep caught"><span>✓ You’re all caught up</span><small>' + (fresh.length && older.length ? 'Everything above is new to you. Below is what you’ve already seen.' : '') + '</small></div>' + older.map(card).join('') : '<div class="fb-card"><p class="dim" style="padding:16px">No announcements yet.</p></div>');
@@ -1174,7 +1199,7 @@ async function viewFiles() {
   // ----- the screen: paint() redraws from the data already loaded (no refetch), so sorting, selecting and searching are instant -----
   const paint = () => {
     if (my !== S.seq) return;
-    const view = fileViewPref(), q = (S.fileSearch || '').trim().toLowerCase(), mode = q ? '' : (S.fileMode === 'trash' && !anyEdit ? '' : (S.fileMode || ''));
+    const view = (matchMedia('(max-width:720px)').matches && ['cols', 'tree'].includes(fileViewPref())) ? 'list' : fileViewPref(), q = (S.fileSearch || '').trim().toLowerCase(), mode = q ? '' : (S.fileMode === 'trash' && !anyEdit ? '' : (S.fileMode || ''));
     const D = S.drive = S.drive || { gid: undefined, folder: null };
     const sel = S.fsel, stars = new Set((S.prefs && S.prefs.fstar) || []), ft = S.fType || '', fw = S.fOwn || '', filtering = !!(ft || fw);
     const keepFile = (f) => (!ft || FTYPES[ft][1].test(f.file_name)) && (!fw || f.uploaded_by === fw);
@@ -1928,7 +1953,7 @@ async function sigPanel() {
     <p><button class="small primary" id="sg-new">＋ Ask for a signature</button>${isAdmin() ? ' <button class="small" id="sg-mysig">My signature image</button>' : ''}</p>
     ${isAdmin() && waiting.length ? `<h3>Waiting for you (${waiting.length})</h3><ul class="list">${waiting.map(r => line(r, true)).join('')}</ul>` : ''}
     ${mineRows.length ? `<h3>${isAdmin() ? 'My own requests' : 'Your requests'}</h3><ul class="list">${mineRows.map(r => line(r, false)).join('')}</ul>` : ''}</div>`;
-  box.insertAdjacentHTML('afterbegin', html);
+  box.insertAdjacentHTML((isAdmin() && waiting.length) || mineRows.length ? 'afterbegin' : 'beforeend', html);
   const R = (id) => rows.find(r => r.id === id);
   document.getElementById('sg-new').onclick = () => sigNew();
   const ms = document.getElementById('sg-mysig'); if (ms) ms.onclick = () => guard(sigPad);
@@ -2286,8 +2311,8 @@ async function viewFeedback(g, my) {
   if (my !== S.seq) return;
   const open = items.filter(i => i.status === 'open'), done = items.filter(i => i.status === 'done').reverse();
   // Notion-style: one line per item, tap to open the full text and the AI's note (Gap 2 Dec)
-  const row = (i) => `<details class="fb-row ${i.status}"><summary><span class="fb-dot ${i.status}"></span><span class="chip">${i.kind}</span><span class="fb-text">${esc(i.body)}</span><span class="dim fb-who">${esc((names[i.author_id] || '?').split(/\s+/)[0])}</span></summary>
-    <div class="fb-open"><div class="fb-body">${esc(i.body)}</div><div class="dim">${esc(names[i.author_id] || '?')} · ${fmt(i.created_at)}</div>
+  const row = (i) => `<details class="fb-row ${i.status}"><summary><span class="fb-dot ${i.status}"></span><span class="chip">${i.kind}</span><span class="bug-text">${esc(i.body)}</span><span class="dim bug-who">${esc((names[i.author_id] || '?').split(/\s+/)[0])}</span></summary>
+    <div class="fb-open"><div class="bug-body">${esc(i.body)}</div><div class="dim">${esc(names[i.author_id] || '?')} · ${fmt(i.created_at)}</div>
       ${i.status === 'done' ? `<div class="fb-res"><b>✅ Done ${fmt(i.resolved_at)}</b><pre class="text">${esc(i.resolution)}</pre></div>` : '<div class="dim">Waiting for the AI to pick it up</div>'}
       ${isAdmin() || (i.author_id === S.user.id && i.status === 'open') ? `<button class="small fb-del" data-id="${i.id}" title="Delete" aria-label="Delete">🗑 Delete</button>` : ''}</div></details>`;
   document.getElementById('fbpane').innerHTML = `<div class="pane-head"><button class="back" id="back" aria-label="Channels">‹</button><b>Bugs and suggestions</b><span class="dim">Add what you find. The AI ticks it off and says what it did.</span></div>
