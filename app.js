@@ -41,7 +41,11 @@ function signedOut() {
   $app.innerHTML = `<div class="center"><h2>Sign in to see your lab tasks</h2>
     <button class="primary" id="chula">Sign in with your Chula account</button>
     <button id="gmail">Sign in with Google (personal Gmail)</button>
-    <p class="dim">Use the same account every time: your tasks and submissions belong to the account you joined with.</p></div>`;
+    <p class="dim">Use the same account every time: your tasks and submissions belong to the account you joined with.</p>
+    <p id="auth-err" class="dim" role="alert" hidden style="color:#b3261e"></p></div>`;
+  // Sign-up refused by the server (invite-only): the reason comes back in the address; show it as plain text, then clean the address
+  const ap = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, '')), why = ap.get('error_description') || (ap.get('error') ? 'Sign-in did not work. Try again.' : '');
+  if (why) { const el = document.getElementById('auth-err'); el.textContent = why.slice(0, 300); el.hidden = false; history.replaceState(null, '', location.origin + location.pathname); }
   const back = location.origin + location.pathname;
   // hd=chula.ac.th sends Google straight to Chula's own login page (tested 2026-12-02)
   document.getElementById('chula').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: back, queryParams: { hd: 'chula.ac.th' } } });
@@ -903,6 +907,8 @@ function rolesHtml(groups, gone) { return `<div class="roles-admin">
       ${groups.map((g, i) => `<div class="role-edit" draggable="true" data-gpos="${g.id}"><span class="grip" title="Drag to reorder">⠿</span><input type="color" value="${g.color || '#99aab5'}" data-gcolor="${g.id}" aria-label="Colour of ${esc(g.name)}"><input value="${esc(g.name)}" data-gname="${g.id}" aria-label="Role name"><button class="small" data-gmove="${g.id}|-1" ${i ? '' : 'disabled'} aria-label="Move up">↑</button><button class="small" data-gmove="${g.id}|1" ${i < groups.length - 1 ? '' : 'disabled'} aria-label="Move down">↓</button><button class="small" data-gdel="${g.id}" aria-label="Delete ${esc(g.name)}" title="Delete role">🗑</button></div>`).join('')}
       <div class="row" style="margin-top:6px"><input id="g-name" placeholder="New group role"><button class="small" id="g-add" style="flex:0">Add</button></div>
       <div class="row" style="margin-top:6px"><input id="i-name" placeholder="Invite by name (before they join)"><button class="small" id="i-add" style="flex:0">Invite</button></div>
+      <div class="row" style="margin-top:6px"><input id="a-mail" type="email" placeholder="Allow a personal Gmail to sign in (14 days)"><button class="small" id="a-add" style="flex:0">Allow</button></div>
+      <p class="dim small-note" style="margin:2px 0">Any Chula address can already sign in. Other addresses are refused unless added here; they then wait for your approval like everyone else.</p>
       ${gone.length ? `<p class="dim" style="margin:10px 0 4px">Access ended — ${gone.length}</p>${gone.map(r => `<p style="margin:2px 0">${esc(r.name)} <button class="small" data-restore="${r.id}">Restore</button></p>`).join('')}` : ''}</div>`; }
 function bindRoles(root, groups, again) {
   const setStatus = async (id, status) => { must(await sb.from('members').update({ status }).eq('id', id)); await again(); };
@@ -931,6 +937,10 @@ function bindRoles(root, groups, again) {
   document.getElementById('g-add').onclick = () => guard(async () => {
     const name = document.getElementById('g-name').value.trim(); if (!name) return;
     must(await sb.from('groups').insert({ name })); await again();
+  });
+  document.getElementById('a-add').onclick = () => guard(async () => {
+    const addr = document.getElementById('a-mail').value.trim(); if (!addr) return;
+    must(await sb.rpc('allow_signup', { addr, why: null })); document.getElementById('a-mail').value = ''; flash(`${addr} may sign in for the next 14 days`);
   });
   document.getElementById('i-add').onclick = () => guard(async () => {
     const name = document.getElementById('i-name').value.trim(); if (!name) return;

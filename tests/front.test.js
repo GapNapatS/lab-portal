@@ -19,3 +19,8 @@ test('F2 safeUrl lets only http(s) through, and every link built from a card URL
   assert.equal(safeUrl('http://example.org'), 'http://example.org/');
   assert.ok(!/href="\$\{esc\(t\.(brief_url|done_url)\)\}"/.test(src), 'no raw card URL in an href');
 });
+
+test('F3 a sign-in refusal from the server is shown as plain text, never as HTML', () => {
+  assert.match(src, /el\.textContent = why/);
+  assert.ok(!/auth-err[^\n]*innerHTML/.test(src));
+});
