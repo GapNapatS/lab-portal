@@ -2044,19 +2044,30 @@ async function sigSign(r, names) {
     for (const [a, b] of sh.lines || []) { const l = document.createElementNS(SVGNS, 'line'); [['x1', a[0]], ['y1', a[1]], ['x2', b[0]], ['y2', b[1]]].forEach(([k, v]) => l.setAttribute(k, v));
       l.setAttribute('stroke', 'currentColor'); l.setAttribute('stroke-width', st); l.setAttribute('stroke-linecap', 'round'); el.appendChild(l); }
     return el; };
-  dialog(`<div class="fs"><h2 class="fs-h">Fill and sign: ${esc(r.title)}</h2><p class="dim fs-from">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}</p>
-    <div class="fs-bar" id="fs-bar"><span id="fs-tools" class="row" style="flex:0;gap:4px"></span>
-      <select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
-      <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button>
-      <span id="fs-selbar" class="row" style="flex:0;gap:4px" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑</button></span>
-      <button class="small" id="fs-redraw" title="Draw a new signature">✍ Redraw signature</button>
-      <button class="primary small" id="fs-save" style="margin-left:auto">Save and send back</button></div>
-    <div class="fs-quick" id="fs-quick"><span class="dim">Quick text:</span></div>
-    <p class="dim fs-hint" id="fs-hint"></p>
+  // Layout after the mobile fill-and-sign pattern (Adobe Acrobat Fill & Sign and others): slim top bar (close, title, undo, save), the page takes all the room,
+  // the tools sit in a dock at the bottom where a thumb reaches; item buttons (size, copy, delete) appear in the dock only while an item is selected.
+  dialog(`<div class="fs"><div class="fs-top"><button class="small" id="fs-x" aria-label="Close">✕</button><div class="fs-title"><h2 class="fs-h">${esc(r.title)}</h2><p class="dim fs-from">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}</p></div>
+      <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button><button class="primary small" id="fs-save">Save</button></div>
     <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
       <canvas id="fs-padc" width="520" height="240"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
-    <div class="fs-pages" id="fs-pages"></div></div>`);
+    <div class="fs-pages" id="fs-pages"></div>
+    <div class="fs-dock"><p class="dim fs-hint" id="fs-hint"></p>
+      <span id="fs-selbar" class="fs-sel" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑 Delete</button></span>
+      <div class="fs-quick" id="fs-quick"><span class="dim">Quick text:</span></div>
+      <div class="fs-bar" id="fs-bar"><span id="fs-tools" class="row" style="flex:0;gap:4px"></span></div>
+      <div class="fs-extra"><select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
+        <button class="small" id="fs-redraw" title="Draw a new signature">✍ Redraw</button><span class="fs-zoom"><button class="small" id="fs-zm" aria-label="Zoom out">−</button><button class="small" id="fs-zp" aria-label="Zoom in">＋</button></span></div></div></div>`);
   const dlg = document.getElementById('dlg'), pagesBox = document.getElementById('fs-pages'), $q = (id) => document.getElementById(id);
+  $q('fs-x').onclick = () => dlg.close();
+  // zoom the sheet only (the page itself cannot be pinch-zoomed): + / − buttons and a two-finger pinch on the sheet
+  let zoom = 1; const setZoom = (z, keep) => { z = clamp(z, 1, 4); const f = z / zoom; const cx = keep ? keep.x : pagesBox.clientWidth / 2, cy = keep ? keep.y : pagesBox.clientHeight / 2;
+    const sx = pagesBox.scrollLeft + cx, sy = pagesBox.scrollTop + cy; zoom = z; pagesBox.style.setProperty('--z', z); pagesBox.scrollLeft = sx * f - cx; pagesBox.scrollTop = sy * f - cy; };
+  $q('fs-zp').onclick = () => setZoom(zoom * 1.35); $q('fs-zm').onclick = () => setZoom(zoom / 1.35);
+  let pinch = null; const tdist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  pagesBox.addEventListener('touchstart', (e) => { if (e.touches.length === 2) pinch = { d: tdist(e.touches), z: zoom }; }, { passive: true });
+  pagesBox.addEventListener('touchmove', (e) => { if (pinch && e.touches.length === 2) { e.preventDefault(); const r = pagesBox.getBoundingClientRect();
+    setZoom(pinch.z * tdist(e.touches) / pinch.d, { x: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, y: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top }); } }, { passive: false });
+  pagesBox.addEventListener('touchend', (e) => { if (e.touches.length < 2) pinch = null; });
   let escAt = 0;
   const onCancel = (e) => { if (Date.now() - escAt < 400) e.preventDefault(); };   // an Esc that only ended typing in a text box
   dlg.addEventListener('cancel', onCancel);

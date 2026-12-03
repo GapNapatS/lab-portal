@@ -67,8 +67,8 @@ const css = rd('style.css');
 test('NF8 phone fixes (Gap 3 Dec): signature tool never dead, pad inside the editor, toolbar + Save pinned on top, outside click closes, tap blocked while a notification target loads', () => {
   assert.ok(!/if \(k === 'sig' && !img\) b\.disabled = true/.test(app), 'the signature button must not be disabled when no signature is saved');
   assert.match(app, /id="fs-pad"/); assert.match(app, /saveSigBlob\(/); assert.match(app, /function padCanvas/);
-  const bar = app.slice(app.indexOf('id="fs-bar"'), app.indexOf('id="fs-hint"')); assert.ok(bar.includes('id="fs-save"'), 'Save sits in the top bar');
-  assert.ok(/\.fs-pages\{flex:1/.test(css) && !/\.fs-bar\{[^}]*position:sticky/.test(css), 'only the pages scroll; the bar stays on top');
+  const bar = app.slice(app.indexOf('class="fs-top"'), app.indexOf('id="fs-pad"')); assert.ok(bar.includes('id="fs-save"'), 'Save sits in the top bar');
+  assert.ok(/\.fs-pages\{flex:1/.test(css) && !/\.fs-bar\{[^}]*position:sticky/.test(css), 'only the pages scroll');
   assert.match(app, /e\.target === d && \(e\.clientX < r\.left/, 'backdrop click closes the pop-up');
   assert.match(notify, /id = 'busy'/); assert.match(notify, /finally \{ busy\.remove\(\)/); assert.match(css, /#busy\{position:fixed/);
 });
@@ -93,3 +93,9 @@ test('NF11 editor round 3 (Gap 3 Dec): tool strip is one scrolling row, quick te
 });
 
 test('NF12 the bell reloads when a notice is cleared', () => { assert.match(notify, /event: 'DELETE', schema: 'public', table: 'notifications'/); });
+
+test('NF13 editor layout round 4: tools in a bottom dock, page-only zoom, taller text boxes', () => {
+  for (const id of ['fs-top', 'fs-dock', 'fs-zp', 'fs-zm']) assert.ok(app.includes(id), id);
+  assert.match(app, /pagesBox\.style\.setProperty\('--z'/); assert.match(app, /touchmove/);
+  assert.match(css, /\.fs-ta\{overflow:visible;padding-top/); assert.match(css, /\.fs-pg\{width:calc\(100% \* var\(--z,1\)\)/);
+});

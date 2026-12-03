@@ -527,3 +527,18 @@ html{touch-action:pan-x pan-y}
 #fs-selbar{flex:1 1 100%!important;flex-wrap:nowrap}
 .fs-bar select{flex:0 0 auto;max-width:48%}
 .fs-quick{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow-x:auto;padding:6px 0 0;flex:none}.fs-chip,.fs-chipadd{white-space:nowrap;flex:0 0 auto}
+
+/* Fill & Sign layout round 4 (Gap, 3 Dec): slim top bar, big page, tool dock at the bottom where the thumb is */
+dialog:has(.fs) #dlg-body+p{display:none}
+.fs-top{display:flex;gap:8px;align-items:center;flex:none;padding-bottom:6px}
+.fs-title{flex:1;min-width:0}.fs-h{font-size:1.02rem;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fs-from{margin:0;font-size:.78rem}
+.fs-dock{flex:none;border-top:1px solid var(--line);padding-top:6px;margin-top:6px;display:flex;flex-direction:column;gap:6px}
+.fs-dock .fs-bar{border:0;padding:0}.fs-dock .fs-quick{padding:0}
+.fs-hint{margin:0;font-size:.85rem}.fs-sel{display:flex;gap:6px}.fs-sel[hidden]{display:none}
+.fs-extra{display:flex;gap:6px;align-items:center}.fs-zoom{margin-left:auto;display:flex;gap:6px}.fs-zoom button{min-width:44px}
+.fs-pages{touch-action:pan-x pan-y;overscroll-behavior:contain}
+.fs-pg{width:calc(100% * var(--z,1));max-width:calc(820px * var(--z,1));touch-action:pan-x pan-y}
+.fs-ta{overflow:visible;padding-top:.22em;margin-top:-.22em}   /* the top of tall letters was cut by the box */
+.fs-it::before{content:'';position:absolute;inset:-12px;z-index:-1}   /* a bigger grab area so small items are easy to move */
+.fs-grip{width:30px;line-height:24px;font-size:16px;top:-26px;left:-4px}
+.fs-dock button.small{min-height:40px}
