@@ -114,10 +114,12 @@ function accountMenu() {
         : `<div class="menu-item" style="cursor:default"><span class="mi">👀</span>View as student</div>
            <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
       <button class="menu-item" id="open-settings"><span class="mi">⚙️</span>Settings</button>
+      ${typeof gsHow === 'function' ? '<button class="menu-item" id="open-gs"><span class="mi">❓</span>How this works</button>' : ''}
       <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
       <div class="menu-sep"></div>
       <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
     document.getElementById('open-settings').onclick = () => { close(); guard(() => openSettings('profile')); };
+    const gsb = document.getElementById('open-gs'); if (gsb) gsb.onclick = () => { close(); guard(gsHow); };
     const as = document.getElementById('mv-as');
     if (as) as.onchange = () => { if (!as.value) return; const g = groups.find(x => x.id === as.value);
       S.viewAs = { groups: as.value === 'none' ? [] : [as.value], label: g ? 'a student in ' + g.name : 'a student with no group' };
@@ -217,14 +219,15 @@ async function viewMine(box = $view()) {
   const mine = d.tasks.filter(t => t.status !== 'draft' && assignedToMe(t, d)); S.gmAll = d.gm;
   const subs = must(await sb.from('submissions').select('*').order('submitted_at', { ascending: false }));
   const names = Object.fromEntries(must(await sb.from('members').select('id,name')).map(m => [m.id, m.name]));
+  const gsHtml = typeof gsCard === 'function' ? await gsCard() : '';   // Getting-started checklist (started.js); empty for anyone who has no checklist or has finished it
   if (my !== S.seq) return;
-  if (!mine.length) { box.innerHTML = '<div class="card"><p>No tasks for you right now.</p></div>'; return; }
+  if (!mine.length) { box.innerHTML = gsHtml + '<div class="card"><p>No tasks for you yet.</p><p class="dim">When Aj Gap or your lead sets you a task, it appears here with its deadline and a Submit button.</p></div>'; if (gsHtml) gsBind(box); return; }
   // most urgent first: something missing, then the nearest deadline, then everything already handled (design review A13)
   const mySubs = new Set(subs.filter(s => s.member_id === S.user.id).map(s => s.part_id));
   const rank = (t) => { const open = d.parts.filter(p => p.task_id === t.id && !mySubs.has(p.id)); const gone = open.filter(p => Date.now() > new Date(p.deadline)); const next = open.filter(p => Date.now() <= new Date(p.deadline)).map(p => +new Date(p.deadline)).sort((a, b) => a - b)[0];
     return gone.length ? [0, Math.min(...gone.map(p => +new Date(p.deadline)))] : next ? [1, next] : [2, 0]; };
   mine.sort((a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1]; });
-  box.innerHTML = mine.map(t => {
+  box.innerHTML = gsHtml + mine.map(t => {
     const ps = d.parts.filter(p => p.task_id === t.id);
     return `<div class="card"><h2>${esc(t.title)}</h2>
       <p>${t.status === 'closed' ? '<span class="chip">closed</span>' : ''}${t.mode === 'group' ? '<span class="chip" title="Your group sees each other\'s work">Group task</span>' : ''}</p>
@@ -234,6 +237,7 @@ async function viewMine(box = $view()) {
   }).join('');
   bindSubmit(d, subs);
   bindOpen();
+  if (gsHtml) gsBind(box);
 }
 function partBlock(t, p, subs, names) {
   const mineSubs = subs.filter(s => s.part_id === p.id && s.member_id === S.user.id);
@@ -433,7 +437,7 @@ async function viewProjects() {
 }
 function projectList(d) {
   const box = $view();
-  if (!d.projects.length) { box.innerHTML = '<div class="card"><p class="dim">No projects to show yet.</p></div>'; return; }
+  if (!d.projects.length) { box.innerHTML = '<div class="card"><p>No projects yet.</p><p class="dim">Your projects appear here once Aj Gap or your lead adds you to one.</p></div>'; return; }
   box.innerHTML = ['course', 'study'].map(kind => {
     const ps = d.projects.filter(p => p.kind === kind);
     if (!ps.length) return '';
@@ -683,6 +687,7 @@ function profileCard(id) {
       <span class="avatar pop-av" style="background:hsl(${hue(id)} 45% 45%)">${avInner(id, p.name)}</span>
       <div class="pop-body"><h2>${esc(p.name)}</h2>${r ? `<p class="dim" style="margin:0">${esc(r.email || '')}${r.personal_email ? ' · ' + esc(r.personal_email) : ''}</p>` : ''}
         <div id="pc-prof"></div>
+        <div id="pc-gs"></div>
         <div class="role-head" style="margin-top:14px">Roles</div>
         <div class="roles">${roles.map(x => `<span class="role-chip"><span class="dot" style="background:${x.color || '#99aab5'}"></span>${esc(x.label)}${isAdmin() ? `<button data-unrole="${x.k}" aria-label="Remove ${esc(x.label)}">✕</button>` : ''}</span>`).join('') || '<span class="dim">No roles</span>'}
           ${addable.length ? `<span class="role-add"><select id="add-role" aria-label="Add a role"><option value="">＋</option>${addable.map(x => `<option value="${x.k}">${esc(x.label)}</option>`).join('')}</select></span>` : ''}</div>
@@ -693,6 +698,7 @@ function profileCard(id) {
     box.innerHTML = lines.length ? lines.map(([k, l]) => `<p style="margin:6px 0"><span class="dim">${l}</span><br>${esc(pr[k])}</p>`).join('') : '';
   });
   if (!isAdmin()) return;
+  if (typeof gsAdminBlock === 'function') guard(() => gsAdminBlock(id, document.getElementById('pc-gs')));   // how far they got on the Getting-started checklist
   const done = async () => { document.getElementById('dlg').close(); await renderPeople(); };
   const apply = (k, on) => guard(async () => {
     const [kind, gid] = k.split(':');
@@ -749,6 +755,7 @@ const scopeChip = (gid, L) => `<span class="chip">${gid ? esc(L.gname[gid] || 'g
 const safeExt = (n) => ((/\.[A-Za-z0-9]{1,6}$/.exec(n) || [''])[0]).toLowerCase();
 async function download(bucket, path, name) {
   const u = must(await sb.storage.from(bucket).createSignedUrl(path, 300, { download: name || true }));
+  if (bucket === 'library' && typeof gsFileOpened === 'function') gsFileOpened(path);   // step 4 of the Getting-started checklist
   location.href = u.signedUrl;
 }
 

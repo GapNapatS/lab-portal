@@ -632,3 +632,18 @@ details.submit-box>summary::-webkit-details-marker{display:none}details.submit-b
 .dv.grid .dv-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .m.pinned{border-left:0;padding-left:0}
 .chan-desc{order:10;flex:1 0 100%;color:var(--dim);font-size:.9rem}
+
+/* Getting-started checklist (row 20): a card at the top of My tasks, not a task */
+.gs{border-left:4px solid var(--accent)}
+.gs-head{display:flex;justify-content:space-between;align-items:baseline}
+.gs-bar{height:6px;background:var(--chip);border-radius:3px;overflow:hidden;margin:6px 0 4px}
+.gs-bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.gs-step{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.gs-step:first-of-type{border-top:0}
+.gs-tick{flex:0 0 1.6em;text-align:center}
+.gs-body{flex:1;min-width:0}
+.gs-step.done .gs-title{color:var(--dim);font-weight:600}
+.gs-body textarea{width:100%;box-sizing:border-box;margin-top:4px}
+.gs-sign{margin:12px 0 0;font-size:.8rem}
+.gs-warn{background:var(--chip);border-radius:8px;padding:10px;margin:8px 0}
+.gs-ol{padding-left:1.2em}.gs-ol li{margin:6px 0}

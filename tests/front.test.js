@@ -70,3 +70,22 @@ test('F9 every Realtime channel is private (needs the realtime.messages policies
   const calls = a.match(/sb\.channel\([^\n]*/g) || []; assert.equal(calls.length, 3);
   for (const c of calls) assert.match(c, /private:\s*true/, c);
 });
+
+// Row 20: Getting-started checklist (draws only what the database says; student-facing text signed)
+const gsSrc = fs.readFileSync(path.join(__dirname, '..', 'started.js'), 'utf8');
+test('F-GS1 the checklist file is loaded, shipped, signed, and every database-supplied text goes through esc()', () => {
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), /<script src="started\.js\?v=/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'release_lib.js'), 'utf8'), /notify\|started/);
+  assert.ok(gsSrc.includes("'Written by AI, approved by Aj Gap.'"));
+  assert.ok(/esc\(s\.note\)/.test(gsSrc), 'the practice text is escaped');
+  assert.ok(!/innerHTML\s*=\s*[^;\n]*\bs\.note\b(?!\))/.test(gsSrc.replace(/esc\(s\.note\)/g, '')), 'no raw note in innerHTML');
+});
+test('F-GS2 writes go only through mark_getting_started; the student view shows a sample and never writes', () => {
+  assert.ok(!/sb\.from\('onboarding_steps'\)\.(insert|update|upsert|delete)/.test(gsSrc));
+  assert.ok(/preview\(\)\) return gsDemo\(\)/.test(gsSrc));
+  assert.ok(/mark_getting_started/.test(gsSrc) && /mark_/.test(fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8').match(/sb\.rpc = [^\n]+/)[0]), 'preview blocks mark_* writes');
+});
+test('F-GS3 the card sits on My tasks, the admin sees progress on the profile card, and the account menu can reopen it', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  for (const s of ['gsCard()', 'gsBind(box)', 'gsAdminBlock(id', 'id="pc-gs"', 'open-gs', 'gsFileOpened(path)']) assert.ok(app.includes(s), s);
+});
