@@ -1,0 +1,188 @@
+// Row 15b, build step 1+2: notification tables, who may read/write what, the instant-event triggers, deadline-move requests, signature snooze.
+// Rules: "Lab Portal — Notifications (row 15b).md". Written BEFORE the migration (watched red first). Runs on BETA by default.
+const test = require('node:test');
+const { withTx, U, G, T, P, assert } = require('./lib.js');
+const CH = '00000000-0000-4000-e000-0000000000c1';
+const SIG = '00000000-0000-4000-e000-0000000000c2';
+const n = async (root, sql, p = []) => Number((await root(sql, p))[0].n);
+const chan = (root, gid = G.g1) => root("insert into public.channels (id, name, group_id, created_by) values ($1, 'chat', $2, $3)", [CH, gid, U.admin]);
+const fresh = (root) => root('delete from public.notifications');
+const say = (root, who, body) => root('insert into public.messages (channel_id, author_id, body) values ($1, $2, $3)', [CH, who, body]);
+const count = (root, who, kind) => n(root, 'select count(*) n from public.notifications where member_id = $1 and kind = $2', [who, kind]);
+const FIX = Object.values(U);   // beta also holds the real admin: only the fixture people are counted
+const EP = 'https://push.example.test/send/abc123';
+
+// ---------- tables and access ----------
+test('NB1 a person reads only their own bell list, cannot write rows, can only mark their own as read', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  await root("insert into public.notifications (member_id, kind, title) values ($1, 'assigned', 'Mine'), ($2, 'assigned', 'Hers')", [U.m1, U.m2]);
+  const mine = await as(U.m1, 'select title from public.notifications');
+  assert.deepEqual(mine.map(r => r.title), ['Mine']);
+  await assert.rejects(as(U.m1, "insert into public.notifications (member_id, kind, title) values ($1, 'assigned', 'forged')", [U.m1]));
+  await assert.rejects(as(U.m1, "update public.notifications set title = 'x'"));
+  await assert.rejects(as(U.m1, 'delete from public.notifications'));
+  await as(U.m1, 'select public.mark_notifications_read()');
+  assert.equal(await n(root, 'select count(*) n from public.notifications where member_id = $1 and read_at is not null', [U.m1]), 1);
+  assert.equal(await n(root, 'select count(*) n from public.notifications where member_id = $1 and read_at is not null', [U.m2]), 0, "someone else's stays unread");
+  assert.equal((await as(null, 'select 1 from public.notifications').catch(() => 'denied')), 'denied', 'anonymous cannot read');
+}));
+
+test('NB2 push subscriptions: own insert/read/delete only; https endpoint only; one row per endpoint', () => withTx(async ({ as, root }) => {
+  const ins = (who, ep = EP) => as(who, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [who, ep, 'p'.repeat(20), 'a'.repeat(10)]);
+  await ins(U.m1);
+  await assert.rejects(as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m2, EP + '2', 'p'.repeat(20), 'a'.repeat(10)]), 'cannot enrol someone else');
+  await assert.rejects(ins(U.m1, 'http://insecure.example.test/x'), 'https only');
+  await assert.rejects(ins(U.m2), 'an endpoint belongs to one row (another person cannot take it over)');
+  assert.equal((await as(U.m2, 'select * from public.push_subscriptions')).length, 0, 'others cannot read');
+  assert.equal((await as(U.admin, 'select * from public.push_subscriptions')).length, 0, 'not even the admin reads device keys');
+  await as(U.m1, 'delete from public.push_subscriptions');
+  assert.equal(await n(root, 'select count(*) n from public.push_subscriptions'), 0);
+}));
+
+test('NB3 a private log keeps who ever turned push on, even after they turn it off; members cannot read it', () => withTx(async ({ as, root }) => {
+  await as(U.m1, 'insert into public.push_subscriptions (member_id, endpoint, p256dh, auth_key) values ($1, $2, $3, $4)', [U.m1, EP, 'p'.repeat(20), 'a'.repeat(10)]);
+  await as(U.m1, 'delete from public.push_subscriptions');
+  const r = await root('select member_id, first_enabled_at from private.push_enabled_log');
+  assert.equal(r.length, 1); assert.equal(r[0].member_id, U.m1);
+  await assert.rejects(as(U.admin, 'select * from private.push_enabled_log'), /permission denied/);
+}));
+
+test('NB4 notification settings: own row only; time zone and times must be valid; defaults are Bangkok 17:00-08:00 no weekends', () => withTx(async ({ as, root }) => {
+  await as(U.m1, 'insert into public.notification_prefs (member_id) values ($1)', [U.m1]);
+  const d = (await as(U.m1, 'select * from public.notification_prefs'))[0];
+  assert.equal(d.tz, 'Asia/Bangkok'); assert.equal(String(d.quiet_start).slice(0, 5), '17:00'); assert.equal(String(d.quiet_end).slice(0, 5), '08:00'); assert.equal(d.weekends, true);
+  await as(U.m1, "update public.notification_prefs set tz = 'Europe/London', quiet_start = '18:30', weekends = false where member_id = $1", [U.m1]);
+  await assert.rejects(as(U.m1, "update public.notification_prefs set tz = 'Mars/Olympus' where member_id = $1", [U.m1]), 'a made-up time zone is refused');
+  await assert.rejects(as(U.m1, "update public.notification_prefs set quiet_start = '25:00' where member_id = $1", [U.m1]));
+  await assert.rejects(as(U.m2, 'insert into public.notification_prefs (member_id) values ($1)', [U.m1]), 'not for someone else');
+  assert.equal((await as(U.m2, 'select * from public.notification_prefs')).length, 0);
+  await assert.rejects(as(U.m1, "update public.notification_prefs set push_lost_at = now() where member_id = $1", [U.m1]), 'the lost-push flag is set by the sender, not the browser');
+}));
+
+// ---------- instant events ----------
+test('NB5 a submission tells every admin once (card title only), never the student or the lead', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  await as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'my work')", [P.p2, T.t1, U.m1]);
+  const rows = await root("select member_id, title, target from public.notifications where kind = 'submission' and member_id = any($1)", [FIX]);
+  assert.equal(rows.length, 1); assert.equal(rows[0].member_id, U.admin); assert.equal(rows[0].title, 'Individual task');
+  assert.equal(rows[0].target, 'task:' + T.t1);
+}));
+
+test('NB6 a signature request tells the admin; the requester gets nothing', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  await as(U.m1, "insert into public.signature_requests (id, requester_id, title, file_path, file_name) values ($1, $2, 'Leave form', $3, 'form.pdf')", [SIG, U.m1, U.m1 + '/' + SIG + '/form.pdf']);
+  assert.equal(await count(root, U.admin, 'signature'), 1);
+  assert.equal(await n(root, 'select count(*) n from public.notifications where member_id <> $1 and member_id = any($2)', [U.admin, FIX]), 0);
+  assert.equal((await root("select target from public.notifications where kind = 'signature' and member_id = $1", [U.admin]))[0].target, 'sig:' + SIG);
+}));
+
+test('NB7 mentions: a named person, the admins role, or a group role is told; self, people who cannot see the channel, and plain chat are not', () => withTx(async ({ as, root }) => {
+  await fresh(root); await chan(root);
+  await say(root, U.m1, 'hi <@' + U.m2 + '> and <@' + U.m3 + '> and <@' + U.m1 + '>');   // m3 is in group two: cannot see this channel
+  assert.equal(await count(root, U.m2, 'mention'), 1);
+  assert.equal(await count(root, U.m3, 'mention'), 0, 'cannot see the channel');
+  assert.equal(await count(root, U.m1, 'mention'), 0, 'not yourself');
+  await say(root, U.m1, 'ping <@&admins>');
+  assert.equal(await count(root, U.admin, 'mention'), 1, 'admins role');
+  await say(root, U.m1, 'group <@&' + G.g1 + '>');
+  assert.equal(await count(root, U.lead, 'mention'), 1, 'group role reaches members of that group');
+  assert.equal(await count(root, U.m2, 'mention'), 2);
+  await say(root, U.m1, 'just chatting, no mention');
+  assert.equal(await n(root, "select count(*) n from public.notifications where kind = 'mention' and member_id = any($1)", [FIX]), 4);
+  await as(U.admin, 'insert into public.messages (channel_id, author_id, body) values ($1, $2, $3)', [CH, U.admin, 'hey <@everyone>']);
+  assert.equal(await n(root, "select count(*) n from public.notifications where kind = 'mention' and member_id = any($1)", [FIX]), 4, '@everyone is a red bubble only, no bell entry or push');
+  assert.equal((await root("select title from public.notifications where kind = 'mention' and member_id = $1 limit 1", [U.m2]))[0].title, 'chat', 'lock screen shows the channel name, never the message');
+}));
+
+test('NB8 a new task assigned to people tells them (named, group, whole lab) once the task is open', () => withTx(async ({ root }) => {
+  await fresh(root);
+  await root("update public.tasks set status = 'open' where id = $1", [T.t3]);   // draft -> open, assign_all
+  assert.ok(await count(root, U.m3, 'assigned') >= 1 && await count(root, U.lead, 'assigned') >= 1);
+  const m1before = await count(root, U.m1, 'assigned');
+  assert.equal(await count(root, U.pend, 'assigned'), 0, 'pending and removed people get nothing');
+  assert.equal(await count(root, U.gone, 'assigned'), 0);
+  await root("update public.tasks set title = 'renamed' where id = $1", [T.t3]);
+  assert.equal(await count(root, U.m1, 'assigned'), m1before, 'an edit does not tell them again');
+}));
+
+// ---------- deadline-move requests ----------
+const ask = (as, who, part = P.p2, reason = 'I have an exam that week', when = "now() + interval '9 days'") =>
+  as(who, `insert into public.deadline_move_requests (part_id, requester_id, reason, requested_deadline) values ($1, $2, $3, ${when}) returning id`, [part, who, reason]);
+
+test('NB9 move request goes to the lead of the card (not the admin); a lead asking goes to the admin; a card with no lead goes to the admin', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  await ask(as, U.m1);
+  assert.equal(await count(root, U.lead, 'move_request'), 1);
+  assert.equal(await count(root, U.admin, 'move_request'), 0, 'Gap is not told about moves a lead can approve');
+  await ask(as, U.lead);
+  assert.equal(await count(root, U.admin, 'move_request'), 1, 'the lead herself asks -> admin');
+  await root("update public.tasks set status = 'open' where id = $1", [T.t4]);
+  await root("insert into public.task_parts (id, task_id, title, deadline) values ('00000000-0000-4000-d000-0000000000a9', $1, 'solo', now() + interval '4 days')", [T.t4]);
+  await ask(as, U.m3, '00000000-0000-4000-d000-0000000000a9');
+  assert.equal(await count(root, U.admin, 'move_request'), 2, 'no lead on the card -> admin');
+}));
+
+test('NB10 request rules: reason needed, must be assigned, future date, one open request per part and person', () => withTx(async ({ as }) => {
+  await assert.rejects(ask(as, U.m1, P.p2, 'x'), 'reason too short');
+  await assert.rejects(ask(as, U.m1, P.p2, 'a fine reason', "now() - interval '1 day'"), 'must be in the future');
+  await assert.rejects(ask(as, U.m3, P.p2), 'not assigned to that task');
+  await ask(as, U.m1);
+  await assert.rejects(ask(as, U.m1), 'one open request at a time');
+  await assert.rejects(as(U.m2, 'insert into public.deadline_move_requests (part_id, requester_id, reason, requested_deadline) values ($1, $2, $3, now() + interval \'9 days\')', [P.p2, U.m1, 'pretending to be Mo']));
+}));
+
+test('NB11 the target decides: approving moves the deadline and tells the student; refusing keeps it; others cannot decide; no second decision', () => withTx(async ({ as, root }) => {
+  const r1 = (await ask(as, U.m1))[0].id;
+  const before = (await root('select deadline from public.task_parts where id = $1', [P.p2]))[0].deadline;
+  await assert.rejects(as(U.m2, 'select public.decide_move_request($1, true)', [r1]), 'a classmate cannot decide');
+  await assert.rejects(as(U.m1, 'select public.decide_move_request($1, true)', [r1]), 'nor can the requester');
+  await as(U.lead, 'select public.decide_move_request($1, false)', [r1]);
+  assert.equal(+(await root('select deadline from public.task_parts where id = $1', [P.p2]))[0].deadline, +before, 'refused: deadline unchanged');
+  assert.equal(await count(root, U.m1, 'move_decision'), 1);
+  await assert.rejects(as(U.lead, 'select public.decide_move_request($1, true)', [r1]), 'a second decision is refused');
+  const r2 = (await ask(as, U.m1))[0].id;
+  await as(U.lead, 'select public.decide_move_request($1, true)', [r2]);
+  const want = (await root('select requested_deadline from public.deadline_move_requests where id = $1', [r2]))[0].requested_deadline;
+  assert.equal(+(await root('select deadline from public.task_parts where id = $1', [P.p2]))[0].deadline, +want, 'approved: deadline moved');
+  assert.equal(await count(root, U.m1, 'move_decision'), 2);
+  const r3 = (await ask(as, U.m2))[0].id;
+  await as(U.admin, 'select public.decide_move_request($1, true)', [r3]);   // the admin may always decide
+  assert.equal((await root('select status from public.deadline_move_requests where id = $1', [r3]))[0].status, 'approved');
+}));
+
+test('NB12 who can read a move request: the requester and the person it was sent to (and the admin), nobody else', () => withTx(async ({ as }) => {
+  await ask(as, U.m1);
+  assert.equal((await as(U.m1, 'select * from public.deadline_move_requests')).length, 1);
+  assert.equal((await as(U.lead, 'select * from public.deadline_move_requests')).length, 1);
+  assert.equal((await as(U.admin, 'select * from public.deadline_move_requests')).length, 1);
+  assert.equal((await as(U.m2, 'select * from public.deadline_move_requests')).length, 0);
+  await assert.rejects(as(U.m1, "update public.deadline_move_requests set status = 'approved'"), 'status is set only through decide_move_request');
+}));
+
+// ---------- signature snooze ----------
+test('NB13 snooze a signature: default 2 days, own choice allowed; admin only; only while pending', () => withTx(async ({ as, root }) => {
+  await as(U.m1, "insert into public.signature_requests (id, requester_id, title, file_path, file_name) values ($1, $2, 'Leave form', $3, 'form.pdf')", [SIG, U.m1, U.m1 + '/' + SIG + '/form.pdf']);
+  await assert.rejects(as(U.m1, 'select public.snooze_signature($1)', [SIG]), 'the requester cannot snooze');
+  await as(U.admin, 'select public.snooze_signature($1)', [SIG]);
+  const d = (await root("select extract(epoch from (snoozed_until - now())) / 86400 as days from public.signature_requests where id = $1", [SIG]))[0].days;
+  assert.ok(d > 1.99 && d < 2.01, 'default 2 days, got ' + d);
+  await as(U.admin, "select public.snooze_signature($1, now() + interval '5 days')", [SIG]);
+  assert.ok((await root("select extract(epoch from (snoozed_until - now())) / 86400 as days from public.signature_requests where id = $1", [SIG]))[0].days > 4.9);
+  await assert.rejects(as(U.admin, "select public.snooze_signature($1, now() - interval '1 day')", [SIG]), 'must be in the future');
+  await root("update public.signature_requests set status = 'declined' where id = $1", [SIG]);
+  await assert.rejects(as(U.admin, 'select public.snooze_signature($1)', [SIG]), 'only pending ones');
+}));
+
+// ---------- the call to the sender ----------
+test('NB14 an instant event calls the sender once when the sender is configured, and quietly does nothing when it is not', () => withTx(async ({ as, root }) => {
+  const sub = () => as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'work')", [P.p2, T.t1, U.m1]);
+  const queued = () => n(root, "select count(*) n from net.http_request_queue where url like 'https://sender.example.test/%'");
+  await sub();
+  assert.equal(await queued(), 0, 'no configuration: no call, no error');
+  await root("insert into private.push_config (key, value) values ('url', 'https://sender.example.test/send-push'), ('secret', 'test-secret')");
+  await as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'more')", [P.p2, T.t1, U.m1]);
+  assert.equal(await queued(), 1);
+  const h = (await root("select headers from net.http_request_queue where url like 'https://sender.example.test/%'"))[0].headers;
+  assert.equal(h['x-push-secret'], 'test-secret');
+  await assert.rejects(as(U.admin, 'select * from private.push_config'), /permission denied/, 'the shared secret is unreadable to members, admin included');
+}));
