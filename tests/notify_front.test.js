@@ -110,3 +110,12 @@ test('NF14 suggestions: the label finder spots Name/Date/Signature (English and 
   assert.match(app, /fs-gok/); assert.match(css, /\.fs-ta\{min-height:0;width:auto\}/);
   const order = [...app.matchAll(/\['(select|sig|text|date|check|cross|dot|line)', '/g)].map(m => m[1]).slice(0, 8); assert.deepEqual(order.slice(0, 3), ['select', 'sig', 'text'], 'Sign is second, not last');
 });
+
+test('NF15 dock round 6: icon row, Name tool, contextual selection bar, quick texts only for Text, more-menu, suggestions bar, floating zoom', () => {
+  assert.match(app, /\['name', '👤', 'My name'\]/); assert.match(app, /tool === 'name' \? myName/);
+  assert.match(app, /id="fs-sugg"/); assert.match(app, /id="fs-gall"/); assert.match(app, /fs-more-tools/);
+  assert.match(app, /\$q\('fs-tools'\)\.hidden = i >= 0/, 'selection bar replaces the tool row');
+  assert.match(app, /\$q\('fs-quick'\)\.hidden = k !== 'text'/, 'quick texts only when Text is armed');
+  assert.match(app, /h\.hidden = k === 'select'/, 'no standing hint');
+  assert.match(css, /\.fs-zoom\{position:absolute/); assert.match(css, /\.fs-gbtns button\{width:34px/);
+});

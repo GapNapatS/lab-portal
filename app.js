@@ -2035,7 +2035,7 @@ async function sigSign(r, names) {
   if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be filled or signed. Decline it and ask the sender to send a real PDF.');
   const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false }).promise;
   let imgUrl = img ? URL.createObjectURL(new Blob([img], { type: 'image/png' })) : null;
-  const TOOLS = [['select', '➤', 'Select and move'], ['sig', '✍', 'My signature (draw it here the first time)'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Tick'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot (for round boxes)'], ['line', '─', 'Line (strike out or underline)']];
+  const TOOLS = [['select', '➤', 'Select and move'], ['sig', '✍', 'My signature (draw it here the first time)'], ['name', '👤', 'My name'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Tick'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot (for round boxes)'], ['line', '─', 'Line (strike out or underline)']];
   let justPlaced = false, items = [], sel = -1, tool = 'select', dfmt = 'en', dirty = false;
   const hist = FSg.history(100), last = { text: .022, check: .028, cross: .028, dot: .02, line: .14, sig: .22 }, pageEls = [];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), SVGNS = 'http://www.w3.org/2000/svg';
@@ -2050,13 +2050,16 @@ async function sigSign(r, names) {
       <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button><button class="primary small" id="fs-save">Save</button></div>
     <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
       <canvas id="fs-padc" width="520" height="240"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
-    <div class="fs-pages" id="fs-pages"></div>
-    <div class="fs-dock"><p class="dim fs-hint" id="fs-hint"></p>
-      <span id="fs-selbar" class="fs-sel" hidden><button class="small" id="fs-sm" title="Smaller">A−</button><button class="small" id="fs-lg" title="Larger">A+</button><button class="small" id="fs-dup" title="Duplicate (Ctrl+D)">⧉ Copy</button><button class="small danger" id="fs-del" title="Delete (Del)">🗑 Delete</button></span>
-      <div class="fs-quick" id="fs-quick"><span class="dim">Quick text:</span></div>
-      <div class="fs-bar" id="fs-bar"><span id="fs-tools" class="row" style="flex:0;gap:4px"></span></div>
-      <div class="fs-extra"><select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select>
-        <button class="small" id="fs-redraw" title="Draw a new signature">✍ Redraw</button><span class="fs-zoom"><button class="small" id="fs-zm" aria-label="Zoom out">−</button><button class="small" id="fs-zp" aria-label="Zoom in">＋</button></span></div></div></div>`);
+    <div class="fs-stage"><div class="fs-pages" id="fs-pages"></div><span class="fs-zoom"><button id="fs-zp" aria-label="Zoom in">＋</button><button id="fs-zm" aria-label="Zoom out">−</button></span></div>
+    <div class="fs-dock">
+      <p class="dim fs-hint" id="fs-hint" hidden></p>
+      <div class="fs-ctx" id="fs-sugg" hidden><span>Suggestions on the page</span><button class="primary small" id="fs-gall">✓ Accept all</button><button class="small" id="fs-gnone">Dismiss</button></div>
+      <div class="fs-quick" id="fs-quick" hidden></div>
+      <div class="fs-more" id="fs-more" hidden><div class="fs-row" id="fs-more-tools"></div><button class="small" id="fs-redraw">✍ Redraw my signature</button>
+        <label class="dim">Date format <select id="fs-dfmt" title="Date format">${FSg.DATE_FORMATS.map(([k, ex]) => `<option value="${k}">${esc(ex)}</option>`).join('')}</select></label></div>
+      <div class="fs-row" id="fs-tools"></div>
+      <div class="fs-row" id="fs-selbar" hidden><button id="fs-sm" aria-label="Smaller" title="Smaller">A−</button><button id="fs-lg" aria-label="Larger" title="Larger">A+</button><button id="fs-dup" aria-label="Copy" title="Copy">⧉</button><button id="fs-del" class="danger" aria-label="Delete" title="Delete">🗑</button><button id="fs-done" class="primary" aria-label="Done" title="Done">✓</button></div>
+    </div></div>`);
   const dlg = document.getElementById('dlg'), pagesBox = document.getElementById('fs-pages'), $q = (id) => document.getElementById(id);
   $q('fs-x').onclick = () => dlg.close();
   // zoom the sheet only (the page itself cannot be pinch-zoomed): + / − buttons and a two-finger pinch on the sheet
@@ -2075,19 +2078,22 @@ async function sigSign(r, names) {
   // however the dialog closes (Close button, Esc, backdrop), unsaved work gets one question, and answering No brings the editor back untouched
   const onClose = () => { if (dirty && !confirm('Close without saving what you filled in?')) { dlg.showModal(); return; } cleanup(); };
   dlg.addEventListener('close', onClose);
-  const hints = { select: 'Pick a tool above, then tap the page to place it. Tap an item to select it; drag it to move it.', text: 'Tap where the text goes, then type. Thai works too.', date: 'Tap where the date goes. You can edit it after.',
+  const hints = { select: '', name: 'Tap where your name goes.', text: 'Tap where the text goes, then type. Thai works too.', date: 'Tap where the date goes. You can edit it after.',
     check: 'Tap to place a check mark.', cross: 'Tap to place a cross.', dot: 'Tap to place a dot (for round boxes).', line: 'Tap to place a line; stretch it with the corner handle.', sig: 'Tap where your signature goes.' };
   const toolBtns = $q('fs-tools');
   TOOLS.forEach(([k, ic, tip]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic;   // icons only, like Acrobat; the name is in title/aria-label
     b.title = tip; b.setAttribute('aria-label', tip);
-    b.onclick = () => { if (k === 'sig' && !img) { showPad(); return; } hidePad(); setTool(tool === k && k !== 'select' ? 'select' : k); }; toolBtns.appendChild(b); });
+    b.onclick = () => { if (k === 'sig' && !img) { showPad(); return; } hidePad(); setTool(tool === k && k !== 'select' ? 'select' : k); };
+    if (k === 'select') return; (k === 'dot' || k === 'line' ? $q('fs-more-tools') : toolBtns).appendChild(b); });
+  const moreBtn = document.createElement('button'); moreBtn.className = 'small'; moreBtn.textContent = '⋯'; moreBtn.title = moreBtn.ariaLabel = 'More: dot, line, date format, redraw signature';
+  moreBtn.onclick = () => { $q('fs-more').hidden = !$q('fs-more').hidden; }; toolBtns.appendChild(moreBtn);
   // quick texts: your name and anything you add (kept on this device); tap one, then tap the page to drop it there
   let preset = '';
   const QK = 'fs-quick', myName = names[S.user.id] || '';
   const quickList = () => { let l = []; try { l = JSON.parse(localStorage.getItem(QK) || '[]'); } catch (e) {} return [...new Set([myName, ...l].filter(Boolean))]; };
-  const paintQuick = () => { const box = $q('fs-quick'); box.querySelectorAll('.fs-chip,.fs-chipadd').forEach(n => n.remove());
+  const paintQuick = () => { const box = $q('fs-quick'); box.textContent = '';
     for (const t of quickList()) { const b = document.createElement('button'); b.className = 'small fs-chip'; b.textContent = t; b.title = 'Tap, then tap the page. Long-press to remove.';
-      b.onclick = () => { preset = t; setTool('text'); $q('fs-hint').textContent = 'Now tap where "' + t + '" goes.'; };
+      b.onclick = () => { setTool('text'); preset = t; $q('fs-quick').hidden = false; $q('fs-hint').textContent = 'Now tap where "' + t + '" goes.'; };
       let timer = null; b.onpointerdown = () => { timer = setTimeout(() => { timer = 'x'; if (t !== myName && confirm('Remove "' + t + '" from quick texts?')) { localStorage.setItem(QK, JSON.stringify(quickList().filter(v => v !== t && v !== myName))); paintQuick(); } }, 700); };
       b.onpointerup = b.onpointerleave = () => { if (timer && timer !== 'x') clearTimeout(timer); }; box.appendChild(b); }
     const add = document.createElement('button'); add.className = 'small fs-chipadd'; add.textContent = '＋ Add';
@@ -2096,10 +2102,11 @@ async function sigSign(r, names) {
   const showPad = () => { $q('fs-pad').hidden = false; if (!padC) { padC = padCanvas($q('fs-padc')); $q('fs-padclear').onclick = padC.clear; $q('fs-padx').onclick = hidePad;
     $q('fs-padok').onclick = () => guard(async () => { if (!padC.hasInk()) throw new Error('Draw your signature first.'); const b = await padC.blob(); await saveSigBlob(b); img = await b.arrayBuffer(); S.sigImg = img;
       imgUrl = URL.createObjectURL(new Blob([img], { type: 'image/png' })); hidePad(); padC.clear(); repaint(); setTool('sig'); flash('Signature saved ✅'); }); } };
-  const setTool = (k) => { tool = k; toolBtns.querySelectorAll('.fs-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k)); pagesBox.classList.toggle('placing', k !== 'select'); $q('fs-hint').textContent = hints[k]; };
+  const setTool = (k) => { tool = k; document.querySelectorAll('#dlg-body .fs-tool').forEach(b => b.classList.toggle('on', b.dataset.tool === k)); pagesBox.classList.toggle('placing', k !== 'select');
+    const h = $q('fs-hint'); h.textContent = hints[k] || ''; h.hidden = k === 'select'; $q('fs-quick').hidden = k !== 'text'; $q('fs-more').hidden = true; };
   const touch = () => { dirty = true; };
   const snap = () => { hist.push(items); touch(); };
-  const setSel = (i) => { sel = i; pagesBox.querySelectorAll('.fs-it').forEach(e => e.classList.toggle('sel', +e.dataset.i === i)); $q('fs-selbar').hidden = i < 0; };
+  const setSel = (i) => { sel = i; pagesBox.querySelectorAll('.fs-it').forEach(e => e.classList.toggle('sel', +e.dataset.i === i)); $q('fs-selbar').hidden = i < 0; $q('fs-tools').hidden = i >= 0; if (i >= 0) { $q('fs-more').hidden = true; $q('fs-quick').hidden = true; } };
 
   // page overlays: one element per item, positioned in % of its page so it stays put at any width; text size via container units
   const paintPage = (pi) => { const ov = pageEls[pi].ov; ov.textContent = '';
@@ -2124,17 +2131,17 @@ async function sigSign(r, names) {
       ov.appendChild(el); }); paintGhosts(pi, ov); };
   // suggestions: where the name, date and signature probably go, drawn on the page as faint ghosts with a tick (accept) and a cross (dismiss)
   const ghosts = [];
-  const paintGhosts = (pi, ov) => ghosts.forEach((g, gi) => { if (g.p !== pi) return;
+  const acceptGhost = (g) => { if (g.t === 'sig' && !img) { showPad(); return false; } snap(); items.push(g.t === 'text' ? { t: 'text', p: g.p, x: g.x, y: g.y, fs: g.fs, s: g.s, date: !!g.date } : { t: 'sig', p: g.p, x: g.x, y: g.y, w: g.w }); ghosts.splice(ghosts.indexOf(g), 1); return true; };
+  const paintGhosts = (pi, ov) => { const sg = document.getElementById('fs-sugg'); if (sg) sg.hidden = !ghosts.length; ghosts.forEach((g, gi) => { if (g.p !== pi) return;
     const el = document.createElement('div'); el.className = 'fs-ghost fs-g-' + g.t; el.style.left = g.x * 100 + '%'; el.style.top = g.y * 100 + '%';
     if (g.t === 'text') { el.style.fontSize = `calc(${g.fs} * 100cqw)`; el.textContent = g.s; }
     else { el.style.width = g.w * 100 + '%'; el.style.transform = 'translate(-50%,-50%)'; if (imgUrl) { const im = document.createElement('img'); im.src = imgUrl; im.alt = ''; el.appendChild(im); } else el.textContent = '✍ sign here'; }
     const bx = document.createElement('span'); bx.className = 'fs-gbtns';
     const ok = document.createElement('button'), no = document.createElement('button'); ok.textContent = '✓'; no.textContent = '✗'; ok.setAttribute('aria-label', 'Accept suggestion'); no.setAttribute('aria-label', 'Dismiss suggestion'); ok.className = 'fs-gok'; no.className = 'fs-gno';
     for (const b of [ok, no]) b.onpointerdown = (e) => e.stopPropagation();
-    no.onclick = () => { ghosts.splice(gi, 1); paintPage(pi); };
-    ok.onclick = () => { if (g.t === 'sig' && !img) { showPad(); return; } snap(); items.push(g.t === 'text' ? { t: 'text', p: g.p, x: g.x, y: g.y, fs: g.fs, s: g.s, date: !!g.date } : { t: 'sig', p: g.p, x: g.x, y: g.y, w: g.w });
-      ghosts.splice(gi, 1); setSel(items.length - 1); paintPage(pi); };
-    bx.append(ok, no); el.appendChild(bx); ov.appendChild(el); });
+    no.onclick = () => { ghosts.splice(ghosts.indexOf(g), 1); paintPage(pi); };
+    ok.onclick = () => { if (acceptGhost(g)) { setSel(items.length - 1); paintPage(pi); } };
+    bx.append(ok, no); el.appendChild(bx); ov.appendChild(el); }); };
   const repaint = () => pageEls.forEach((_, pi) => paintPage(pi));
   const startDrag = (e, it, el, pi) => { e.stopPropagation(); if (tool !== 'select') setTool('select'); setSel(items.indexOf(it)); e.preventDefault();
     const pg = pageEls[pi].wrap.getBoundingClientRect(), x0 = it.x, y0 = it.y, px = e.clientX, py = e.clientY; let moved = false; el.setPointerCapture(e.pointerId);
@@ -2146,7 +2153,7 @@ async function sigSign(r, names) {
     e.target.onpointerup = () => { e.target.onpointermove = e.target.onpointerup = null; }; };
   const place = (pi, e) => { const pg = pageEls[pi].wrap.getBoundingClientRect(), fx = clamp((e.clientX - pg.left) / pg.width, 0, 1), fy = clamp((e.clientY - pg.top) / pg.height, 0, 1);
     snap(); let it; justPlaced = true; setTimeout(() => { justPlaced = false; }, 500);
-    if (tool === 'text' || tool === 'date') { const fs = last.text; it = { t: 'text', p: pi, x: fx, y: clamp(fy - 0.6 * fs * pg.width / pg.height, 0, 1), fs, s: tool === 'date' ? FSg.formatDate(new Date(), dfmt) : (tool === 'text' ? preset : ''), date: tool === 'date' }; preset = ''; }
+    if (tool === 'text' || tool === 'date' || tool === 'name') { const fs = last.text; it = { t: 'text', p: pi, x: fx, y: clamp(fy - 0.6 * fs * pg.width / pg.height, 0, 1), fs, s: tool === 'date' ? FSg.formatDate(new Date(), dfmt) : (tool === 'name' ? myName : tool === 'text' ? preset : ''), date: tool === 'date' }; preset = ''; }
     else it = { t: tool, p: pi, x: fx, y: fy, w: last[tool] };
     items.push(it); const was = tool; setTool('select'); setSel(items.length - 1); paintPage(pi);
     if (it.t === 'text' && !it.s) pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); else if (was === 'date') pageEls[pi].ov.querySelector(`[data-i="${items.length - 1}"] textarea`).focus(); };
@@ -2186,12 +2193,15 @@ async function sigSign(r, names) {
           else found[k] = { p: n - 1, t: 'text', x: clamp(x0, 0, 1), y: clamp(base - 0.9 * fs * ratio, 0, 1), fs, s: k === 'date' ? FSg.formatDate(new Date(), dfmt) : myName, date: k === 'date' };
         } } }
     for (const k of ['sig', 'name', 'date']) if (found[k] && (found[k].t !== 'text' || found[k].s)) ghosts.push(found[k]);
-    if (ghosts.length) { repaint(); $q('fs-hint').textContent = 'Faint suggestions are on the page: tap ✓ to accept one, ✗ to dismiss it.'; }
+    if (ghosts.length) repaint();
   };
   suggest().catch((e) => console.warn('suggestions failed', e));
   // placing: a real click would move focus away from the new text box a moment later, so stop that default
   pagesBox.addEventListener('mousedown', (e) => { if ((tool !== 'select' || justPlaced) && !e.target.closest('.fs-it')) e.preventDefault(); });
   setTool('select'); setSel(-1); paintQuick(); $q('fs-redraw').onclick = () => { setTool('select'); showPad(); };
+  $q('fs-done').onclick = () => setSel(-1);
+  $q('fs-gall').onclick = () => { for (const g of [...ghosts]) if (!acceptGhost(g)) break; repaint(); };
+  $q('fs-gnone').onclick = () => { ghosts.length = 0; repaint(); };
   for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1.6 }), { cv } = pageEls[n - 1]; cv.width = vp.width; cv.height = vp.height; cv.style.aspectRatio = vp.width + ' / ' + vp.height;
     await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; if (!dlg.open) return; }
 

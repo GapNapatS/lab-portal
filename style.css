@@ -550,3 +550,18 @@ dialog:has(.fs) #dlg-body+p{display:none}
 .fs-gbtns{position:absolute;left:0;top:100%;display:flex;gap:6px;margin-top:4px;opacity:1}
 .fs-gbtns button{width:40px;height:40px;padding:0;border-radius:50%;font-size:1.15rem;line-height:1;color:#fff;border:0;font-family:sans-serif;opacity:1}
 .fs-gok{background:#2e9d5b}.fs-gno{background:#c0392b}
+
+/* Fill & Sign layout round 6 (Gap, 3 Dec): one row of big icon tools like Acrobat; item actions REPLACE the tool row while something is selected (Word's contextual tab);
+   quick texts show only when Text is armed; rarely used things sit behind "⋯"; zoom floats over the page; no standing hint text */
+.fs-stage{position:relative;flex:1 1 auto;min-height:0;display:flex}.fs-stage .fs-pages{flex:1 1 auto}
+.fs-zoom{position:absolute;right:14px;bottom:14px;margin:0;display:flex;flex-direction:column;gap:8px}
+.fs-zoom button{width:42px;height:42px;padding:0;border-radius:50%;font-size:1.2rem;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#fs-tools,#fs-selbar{flex:none!important;overflow:visible;flex-wrap:nowrap}
+.fs-row{display:flex;gap:6px}.fs-row[hidden]{display:none}
+.fs-dock .fs-row button{flex:1 1 0;min-width:0;min-height:48px;padding:0;font-size:1.2rem}
+.fs-ctx{display:flex;gap:8px;align-items:center}.fs-ctx span{flex:1;font-size:.88rem}
+.fs-more{display:flex;flex-direction:column;gap:8px;background:var(--chip);border-radius:10px;padding:8px}
+.fs-more label{display:flex;align-items:center;gap:8px}.fs-more select{width:auto;flex:1}
+.fs-quick{min-height:0}
+.fs-gbtns{left:100%;top:50%;transform:translateY(-50%);margin:0 0 0 6px}
+.fs-gbtns button{width:34px;height:34px;font-size:1rem}
