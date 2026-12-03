@@ -32,6 +32,7 @@ function flash(msg, err) { const d = document.createElement('div'); d.className 
 async function guard(fn) { try { await fn(); } catch (e) { console.error(e); flash(e.message || String(e), true); } }
 document.addEventListener('click', (e) => { if (e.target.id === 'dlg-close' && S.setDirty && document.querySelector('.set') && !confirm('You have unsaved changes. Close without saving?')) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 function dialog(html) { document.getElementById('dlg-body').innerHTML = html; document.getElementById('dlg').showModal(); }
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, (e) => e.preventDefault()));   // iOS pinch zoom off (Gap, 3 Dec)
 document.getElementById('dlg-close').onclick = () => document.getElementById('dlg').close();
 // a click on the dimmed area outside a pop-up closes it (Gap, 3 Dec); only when the press AND the click both landed outside the box, so a drag that ends outside does not close it
 (() => { const d = document.getElementById('dlg'); let downOut = false; const outside = (e) => { const r = d.getBoundingClientRect(); return e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
@@ -1966,11 +1967,14 @@ function sigNew() {
 }
 // finger/mouse drawing on a transparent canvas (used by the My signature dialog and by the pad inside the fill-and-sign editor)
 function padCanvas(cv) {
-  const g = cv.getContext('2d'); g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false;
+  cv.width *= 2; cv.height *= 2;   // twice the pixels, so a finger stroke stays smooth when the pad is shown small
+  const g = cv.getContext('2d'); g.lineWidth = 5; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111'; let down = false, ink = false, p0 = null, mid = null;
   const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
-  cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); const [x, y] = pt(e); g.beginPath(); g.moveTo(x, y); g.lineTo(x + .1, y + .1); g.stroke(); };
-  cv.onpointermove = (e) => { if (!down) return; const [x, y] = pt(e); g.lineTo(x, y); g.stroke(); };
-  cv.onpointerup = () => { down = false; };
+  cv.onpointerdown = (e) => { down = true; ink = true; cv.setPointerCapture(e.pointerId); p0 = pt(e); mid = p0; g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p0[0] + .1, p0[1] + .1); g.stroke(); };
+  // every sample the browser batched between frames, joined by curves through the midpoints, so fast strokes are not jagged
+  cv.onpointermove = (e) => { if (!down) return; const co = e.getCoalescedEvents ? e.getCoalescedEvents() : []; for (const ev of co.length ? co : [e]) {
+    const p = pt(ev), m = [(p0[0] + p[0]) / 2, (p0[1] + p[1]) / 2]; g.beginPath(); g.moveTo(mid[0], mid[1]); g.quadraticCurveTo(p0[0], p0[1], m[0], m[1]); g.stroke(); p0 = p; mid = m; } };
+  cv.onpointerup = () => { if (down && p0) { g.beginPath(); g.moveTo(mid[0], mid[1]); g.lineTo(p0[0], p0[1]); g.stroke(); } down = false; };
   return { hasInk: () => ink, clear: () => { g.clearRect(0, 0, cv.width, cv.height); ink = false; }, blob: () => new Promise(ok => cv.toBlob(ok, 'image/png')) };
 }
 // upload under a NEW name first, then remove the older ones: remove-then-upload left a gap where the image did not exist,
@@ -2026,11 +2030,11 @@ async function sigSign(r, names) {
   if (!new TextDecoder('latin1').decode(bytes.slice(0, 1024)).includes('%PDF-')) throw new Error('This file is not really a PDF (it looks like a photo or another format renamed .pdf), so it cannot be filled or signed. Decline it and ask the sender to send a real PDF.');
   const pdf = await window.pdfjsLib.getDocument({ data: bytes.slice(), isEvalSupported: false, enableXfa: false }).promise;
   let imgUrl = img ? URL.createObjectURL(new Blob([img], { type: 'image/png' })) : null;
-  const TOOLS = [['select', '➤', 'Select and move'], ['text', 'T', 'Text'], ['date', '📅', 'Date'], ['check', '✓', 'Check'], ['cross', '✗', 'Cross'], ['dot', '●', 'Dot'], ['line', '─', 'Line (strike out or underline)'], ['sig', '✍', 'My signature (draw it here the first time)']];
+  const TOOLS = [['select', '➤', 'Select and move', 'Move'], ['text', 'T', 'Text', 'Text'], ['date', '📅', 'Date', 'Date'], ['check', '✓', 'Check', 'Tick'], ['cross', '✗', 'Cross', 'Cross'], ['dot', '●', 'Dot (for round boxes)', 'Dot'], ['line', '─', 'Line (strike out or underline)', 'Line'], ['sig', '✍', 'My signature (draw it here the first time)', 'Sign']];
   let justPlaced = false, items = [], sel = -1, tool = 'select', dfmt = 'en', dirty = false;
   const hist = FSg.history(100), last = { text: .022, check: .028, cross: .028, dot: .02, line: .14, sig: .22 }, pageEls = [];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), SVGNS = 'http://www.w3.org/2000/svg';
-  const shapeSvg = (it) => { const sh = FSg.SHAPES[it.t], st = sh.stroke || 0, el = document.createElementNS(SVGNS, 'svg'); el.setAttribute('viewBox', '-0.5 -0.5 1 1'); el.setAttribute('class', 'fs-svg');
+  const shapeSvg = (it) => { const sh = FSg.SHAPES[it.t], st = sh.stroke || 0, el = document.createElementNS(SVGNS, 'svg'); el.setAttribute('viewBox', it.t === 'line' ? '-0.5 -0.06 1 0.12' : '-0.5 -0.5 1 1'); el.setAttribute('class', 'fs-svg');
     if (sh.circle) { const c = document.createElementNS(SVGNS, 'circle'); c.setAttribute('r', sh.circle); c.setAttribute('fill', 'currentColor'); el.appendChild(c); }
     for (const [a, b] of sh.lines || []) { const l = document.createElementNS(SVGNS, 'line'); [['x1', a[0]], ['y1', a[1]], ['x2', b[0]], ['y2', b[1]]].forEach(([k, v]) => l.setAttribute(k, v));
       l.setAttribute('stroke', 'currentColor'); l.setAttribute('stroke-width', st); l.setAttribute('stroke-linecap', 'round'); el.appendChild(l); }
@@ -2056,7 +2060,7 @@ async function sigSign(r, names) {
   const hints = { select: 'Pick a tool above, then click the page to place it. Click an item to select it; drag it to move it.', text: 'Click where the text goes, then type. Thai works too.', date: 'Click where the date goes. You can edit it after.',
     check: 'Click to place a check mark.', cross: 'Click to place a cross.', dot: 'Click to place a dot (for round boxes).', line: 'Click to place a line; stretch it with the corner handle.', sig: 'Click where your signature goes.' };
   const toolBtns = $q('fs-tools');
-  TOOLS.forEach(([k, ic, tip]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic; b.title = tip; b.setAttribute('aria-label', tip);
+  TOOLS.forEach(([k, ic, tip, lab]) => { const b = document.createElement('button'); b.className = 'small fs-tool'; b.dataset.tool = k; b.textContent = ic + ' ' + lab; b.title = tip; b.setAttribute('aria-label', tip);
     b.onclick = () => { if (k === 'sig' && !img) { showPad(); return; } hidePad(); setTool(tool === k && k !== 'select' ? 'select' : k); }; toolBtns.appendChild(b); });
   let padC = null; const hidePad = () => { $q('fs-pad').hidden = true; };
   const showPad = () => { $q('fs-pad').hidden = false; if (!padC) { padC = padCanvas($q('fs-padc')); $q('fs-padclear').onclick = padC.clear; $q('fs-padx').onclick = hidePad;
@@ -2073,7 +2077,7 @@ async function sigSign(r, names) {
       const el = document.createElement('div'); el.className = 'fs-it fs-' + it.t + (i === sel ? ' sel' : ''); el.dataset.i = i; el.style.left = it.x * 100 + '%'; el.style.top = it.y * 100 + '%';
       if (it.t === 'text') {
         const ta = document.createElement('textarea'); ta.value = it.s; ta.spellcheck = false; ta.wrap = 'off'; ta.className = 'fs-ta'; el.style.fontSize = `calc(${it.fs} * 100cqw)`;
-        const fit = () => { const ls = ta.value.split('\n'); ta.rows = ls.length; ta.cols = Math.max(2, ...ls.map(l => l.length)) + 1; };
+        const fit = () => { const ls = ta.value.split('\n'); ta.rows = ls.length; ta.cols = Math.max(2, ...ls.map(l => l.length)) + 2; };
         fit(); ta.oninput = () => { it.s = ta.value; fit(); touch(); }; ta.onfocus = () => { setSel(i); snapOnce = true; };
         let snapOnce = false; ta.onkeydown = (e) => { if (snapOnce && e.key.length === 1) { snap(); snapOnce = false; } };
         ta.onblur = () => { if (!ta.value.trim()) { const k = items.indexOf(it); if (k >= 0) { items.splice(k, 1); setSel(-1); paintPage(pi); } } };

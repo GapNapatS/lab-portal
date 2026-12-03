@@ -72,3 +72,12 @@ test('NF8 phone fixes (Gap 3 Dec): signature tool never dead, pad inside the edi
   assert.match(app, /e\.target === d && \(e\.clientX < r\.left/, 'backdrop click closes the pop-up');
   assert.match(notify, /id = 'busy'/); assert.match(notify, /finally \{ busy\.remove\(\)/); assert.match(css, /#busy\{position:fixed/);
 });
+
+test('NF9 phone fixes round 2 (Gap 3 Dec): toolbar buttons do not stretch, line tool visible, smooth pad, no zoom', () => {
+  assert.match(css, /\.fs-bar \.row>\*[^}]*flex:0 0 auto/, 'tool buttons keep their own width');
+  assert.ok(!/\.fs-line \.fs-svg\{[^}]*height:0/.test(css), 'the line must have a height or it is invisible');
+  assert.match(app, /it\.t === 'line' \? '-0\.5 -0\.06 1 0\.12'/);
+  assert.match(app, /getCoalescedEvents/); assert.match(app, /quadraticCurveTo/);
+  assert.match(html, /maximum-scale=1,user-scalable=no/); assert.match(app, /gesturestart/);
+  for (const w of ['Date', 'Tick', 'Sign']) assert.ok(app.includes("'" + w + "']"), 'tool label ' + w);
+});

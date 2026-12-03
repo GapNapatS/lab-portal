@@ -497,7 +497,7 @@ dialog:has(.fs) #dlg-body+p{flex:none;margin:6px 0 0}
 .fs-text.sel .fs-grip,.fs-text:hover .fs-grip{display:block}
 .fs-svg{display:block;width:100%;height:auto;aspect-ratio:1;overflow:visible;cursor:move}
 .fs-sig img{width:100%;display:block;cursor:move;mix-blend-mode:multiply;user-select:none}
-.fs-line .fs-svg{aspect-ratio:auto;height:0}
+.fs-line .fs-svg{aspect-ratio:1/0.12;height:auto;transform:translateY(-50%)}
 .fs-handle{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #fff;cursor:nwse-resize;display:none;touch-action:none}
 .fs-it.sel .fs-handle{display:block}
 button.danger{color:var(--miss)}
@@ -516,3 +516,8 @@ button.danger{color:var(--miss)}
 .bell-item .bi{font-size:1.2rem}
 .bell-foot{margin:8px 0 0;text-align:right}
 header:has(.bell-menu:not([hidden])){z-index:10}
+
+/* toolbar buttons must not stretch to the generic .row 160px basis (they stacked in one column on a phone) */
+.fs-bar .row>*,#fs-selbar>*,.fs-padbox .row>*{flex:0 0 auto}
+.fs-tool{min-width:0;white-space:nowrap}
+html{touch-action:pan-x pan-y}
