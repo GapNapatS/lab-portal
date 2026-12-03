@@ -647,3 +647,6 @@ details.submit-box>summary::-webkit-details-marker{display:none}details.submit-b
 .gs-sign{margin:12px 0 0;font-size:.8rem}
 .gs-warn{background:var(--chip);border-radius:8px;padding:10px;margin:8px 0}
 .gs-ol{padding-left:1.2em}.gs-ol li{margin:6px 0}
+
+.mp-wrap{position:relative}.mp-wrap .mention-pop{left:0;right:0}.fb-text .mention[data-pid]{cursor:pointer}.fb-text a.flink{font-weight:600}
+.fb-card.pulse{animation:fbpulse 2.4s ease-out}@keyframes fbpulse{0%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 3px transparent}}

@@ -94,3 +94,19 @@ test('F-GS4 the privacy notice says what the Getting-started checklist keeps and
   const p = fs.readFileSync(path.join(__dirname, '..', 'privacy.html'), 'utf8');
   assert.equal((p.match(/Getting-started checklist/g) || []).length, 2);
 });
+
+// nm1: @ and # in News
+test('F-NM1 News bodies render through showMentions (escaped first), post and edit store tokens, and the bell can open a post', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8'), nj = fs.readFileSync(path.join(__dirname, '..', 'notify.js'), 'utf8');
+  assert.ok(app.includes('<div class="fb-text">${showMentions(a.body, L)}</div>'), 'card renders mentions');
+  assert.ok(!/class="fb-text">\$\{esc\(a\.body\)/.test(app), 'no plain body render left');
+  assert.ok(/showMentions = \(body, L\) => esc\(body\)/.test(app), 'text is escaped before tokens turn into markup');
+  assert.ok(app.includes("toStored(document.getElementById('n-body').value.trim(), L)") && app.includes("toStored(document.getElementById('e-body').value.trim(), L)"), 'post and edit store tokens');
+  assert.ok(app.includes('toTyped(a.body, L)'), 'the edit box shows names, not ids');
+  assert.ok(app.includes("data-pid") && app.includes("profileCard(el.dataset.pid)") && app.includes('data-cid'), 'names open the profile card, channels open Chat');
+  assert.ok(/type === 'news'/.test(nj) && /news_mention/.test(nj), 'the bell knows News mentions');
+});
+test('F-NM2 the emoji pass skips markup already built (a link href must stay intact)', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.ok(app.includes("(/(<[^>]*>)|:([a-z0-9_]{2,12}):/g"), 'emoji replacement skips tags');
+});

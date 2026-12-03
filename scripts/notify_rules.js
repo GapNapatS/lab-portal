@@ -138,6 +138,7 @@ const TEMPLATES = {
   signature:      { title: 'Document waiting for your signature', approved: true },
   signature_nudge:{ title: 'Still waiting for your signature', approved: true },
   mention:        { title: 'You were mentioned in chat',       approved: true },
+  news_mention:   { title: 'You were mentioned in News',       approved: false },   // wording waits for Gap's OK: until then only Gap gets it
   assigned:       { title: 'New task for you',                 approved: true },
   reminder:       { title: 'You have a task due tomorrow',  approved: true },
   late:           { title: 'A task is overdue',             approved: true },
@@ -155,8 +156,8 @@ function pushPayload(kind, data = {}) {
   if (!t) throw new Error('unknown notification kind: ' + kind);
   return { title: cut(t.title, 60), body: cut(t.body || data.title || '', 120), url: data.url || '#/', tag: kind };
 }
-const isInstantForAdmin = (kind) => ['submission', 'signature', 'mention'].includes(kind);
-const isPushForStudent = (kind) => ['assigned', 'mention', 'move_decision', 'checked'].includes(kind);
+const isInstantForAdmin = (kind) => ['submission', 'signature', 'mention', 'news_mention'].includes(kind);
+const isPushForStudent = (kind) => ['assigned', 'mention', 'news_mention', 'move_decision', 'checked'].includes(kind);
 
 module.exports = { DAILY_CAP, DEFAULT_TZ, localParts, fromLocal, isQuiet, nextAllowed, prevAllowed, reminderAt, weekendWarning, lateReminderTimes, escalationAt,
   reminderRecipients, escalationTarget, moveRequestTarget, doneCheck, defaultSnoozeUntil, nextSignatureNudge, dispatchPlan, TEMPLATES, canSend, pushPayload,
