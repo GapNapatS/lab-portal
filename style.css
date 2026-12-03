@@ -469,13 +469,20 @@ details.hist[open]>summary{margin-bottom:8px}
 .dv.trash .dv-sub{display:flex!important;gap:6px;justify-content:flex-end;flex-wrap:wrap}
 /* Fill & Sign editor (row 12b) */
 @font-face{font-family:"Sarabun";src:url(vendor/Sarabun-Regular.ttf) format("truetype");font-display:swap}
-dialog:has(.fs){width:min(1000px,98vw);max-width:98vw}
+dialog:has(.fs){width:min(1000px,98vw);max-width:98vw;max-height:96dvh;padding:8px 12px;overflow:hidden}
+dialog[open]:has(.fs){display:flex;flex-direction:column}
+dialog:has(.fs) #dlg-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
+dialog:has(.fs) #dlg-body+p{flex:none;margin:6px 0 0}
+#busy{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600}
+#busy span{background:rgba(0,0,0,.7);padding:12px 18px;border-radius:10px}
+.fs{display:flex;flex-direction:column;min-height:0}
+.fs-padbox{background:var(--chip);border-radius:8px;padding:8px;margin:6px 0}.fs-padbox canvas{width:100%;max-width:520px;border:1px dashed var(--line);border-radius:8px;background:#fff;touch-action:none;display:block}
 .fs-h{margin:0 0 2px}.fs-from{margin:0 0 8px}
-.fs-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;position:sticky;top:0;z-index:5;background:var(--card);padding:6px 0;border-bottom:1px solid var(--line)}
+.fs-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:none;z-index:5;background:var(--card);padding:6px 0;border-bottom:1px solid var(--line)}
 .fs-bar select{font:inherit;padding:5px 6px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .fs-tool{min-width:38px;font-size:1.05rem}.fs-tool.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .fs-hint{margin:6px 0}
-.fs-pages{max-height:max(300px,calc(100vh - 270px));overflow:auto;background:var(--chip);border-radius:8px;padding:8px}
+.fs-pages{flex:1 1 auto;min-height:200px;overflow:auto;background:var(--chip);border-radius:8px;padding:8px}
 .fs-pages.placing .fs-pg{cursor:crosshair}
 .fs-lab{font-size:.8rem;margin:6px 0 2px;text-align:center}
 .fs-pg{position:relative;width:100%;max-width:820px;margin:0 auto 10px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.25);container-type:inline-size;touch-action:pan-y}
@@ -490,7 +497,76 @@ dialog:has(.fs){width:min(1000px,98vw);max-width:98vw}
 .fs-text.sel .fs-grip,.fs-text:hover .fs-grip{display:block}
 .fs-svg{display:block;width:100%;height:auto;aspect-ratio:1;overflow:visible;cursor:move}
 .fs-sig img{width:100%;display:block;cursor:move;mix-blend-mode:multiply;user-select:none}
-.fs-line .fs-svg{aspect-ratio:auto;height:0}
+.fs-line .fs-svg{aspect-ratio:1/0.12;height:auto;transform:translateY(-50%)}
 .fs-handle{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;border-radius:50%;background:var(--accent);border:2px solid #fff;cursor:nwse-resize;display:none;touch-action:none}
 .fs-it.sel .fs-handle{display:block}
 button.danger{color:var(--miss)}
+
+/* Row 15b: bell list + push banner */
+.bell-wrap{position:relative;display:inline-block;margin-right:6px}
+.bell-btn{position:relative;border:0;background:none;font-size:1.25rem;line-height:1;padding:6px 8px;border-radius:999px;color:var(--ink);cursor:pointer}
+.bell-badge{position:absolute;top:0;right:0;min-width:17px;height:17px;padding:0 4px;border-radius:999px;background:#d92d20;color:#fff;font-size:.66rem;font-weight:700;line-height:17px;text-align:center;box-sizing:border-box}
+.bell-menu{position:absolute;right:0;top:calc(100% + 8px);width:min(360px,94vw);max-height:70vh;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.22);padding:10px;z-index:9}
+.bell-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+.bell-push{margin:6px 0}
+.bell-list{list-style:none;margin:0;padding:0}
+.bell-item{display:flex;gap:10px;width:100%;text-align:left;border:0;background:none;padding:8px;border-radius:10px;color:var(--ink);cursor:pointer}
+.bell-item:hover{background:var(--hover,rgba(127,127,127,.12))}
+.bell-item.unread{background:rgba(10,92,255,.10)}
+.bell-item .bi{font-size:1.2rem}
+.bell-foot{margin:8px 0 0;text-align:right}
+header:has(.bell-menu:not([hidden])){z-index:10}
+
+/* toolbar buttons must not stretch to the generic .row 160px basis (they stacked in one column on a phone) */
+.fs-bar .row>*,#fs-selbar>*,.fs-padbox .row>*{flex:0 0 auto}
+.fs-tool{min-width:0;white-space:nowrap}
+html{touch-action:pan-x pan-y}
+
+/* the tool strip is one scrolling row (the inline flex:0 collapsed its width, so every button wrapped onto its own line) */
+#fs-tools{flex:1 1 100%!important;flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px}
+#fs-selbar{flex:1 1 100%!important;flex-wrap:nowrap}
+.fs-bar select{flex:0 0 auto;max-width:48%}
+.fs-quick{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;overflow-x:auto;padding:6px 0 0;flex:none}.fs-chip,.fs-chipadd{white-space:nowrap;flex:0 0 auto}
+
+/* Fill & Sign layout round 4 (Gap, 3 Dec): slim top bar, big page, tool dock at the bottom where the thumb is */
+dialog:has(.fs) #dlg-body+p{display:none}
+.fs-top{display:flex;gap:8px;align-items:center;flex:none;padding-bottom:6px}
+.fs-title{flex:1;min-width:0}.fs-h{font-size:1.02rem;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fs-from{margin:0;font-size:.78rem}
+.fs-dock{flex:none;border-top:1px solid var(--line);padding-top:6px;margin-top:6px;display:flex;flex-direction:column;gap:6px}
+.fs-dock .fs-bar{border:0;padding:0}.fs-dock .fs-quick{padding:0}
+.fs-hint{margin:0;font-size:.85rem}.fs-sel{display:flex;gap:6px}.fs-sel[hidden]{display:none}
+.fs-extra{display:flex;gap:6px;align-items:center}.fs-zoom{margin-left:auto;display:flex;gap:6px}.fs-zoom button{min-width:44px}
+.fs-pages{touch-action:pan-x pan-y;overscroll-behavior:contain}
+.fs-pg{width:calc(100% * var(--z,1));max-width:calc(820px * var(--z,1));touch-action:pan-x pan-y}
+.fs-ta{overflow:visible;padding-top:.22em;margin-top:-.22em}   /* the top of tall letters was cut by the box */
+.fs-it::before{content:'';position:absolute;inset:-12px;z-index:-1}   /* a bigger grab area so small items are easy to move */
+.fs-grip{width:30px;line-height:24px;font-size:16px;top:-26px;left:-4px}
+.fs-dock button.small{min-height:40px}
+
+.fs-ta{min-height:0;width:auto}   /* the generic textarea rule (min-height 90px, width 100%) made a one-line text box tall */
+.fs-tool{min-width:46px;font-size:1.15rem;padding:6px 10px}
+.fs-ghost{position:absolute;border:1.5px dashed var(--accent);border-radius:4px;background:rgba(122,162,255,.12);color:rgba(13,13,26,.55);font-family:"Sarabun",sans-serif;line-height:1.2;white-space:pre;padding:0 3px}
+.fs-g-sig{padding:0}.fs-g-sig img{width:100%;display:block;mix-blend-mode:multiply;opacity:.55}
+.fs-gbtns{position:absolute;left:0;top:100%;display:flex;gap:6px;margin-top:4px;opacity:1}
+.fs-gbtns button{width:40px;height:40px;padding:0;border-radius:50%;font-size:1.15rem;line-height:1;color:#fff;border:0;font-family:sans-serif;opacity:1}
+.fs-gok{background:#2e9d5b}.fs-gno{background:#c0392b}
+
+/* Fill & Sign layout round 6 (Gap, 3 Dec): one row of big icon tools like Acrobat; item actions REPLACE the tool row while something is selected (Word's contextual tab);
+   quick texts show only when Text is armed; rarely used things sit behind "⋯"; zoom floats over the page; no standing hint text */
+.fs-stage{position:relative;flex:1 1 auto;min-height:0;display:flex}.fs-stage .fs-pages{flex:1 1 auto}
+.fs-zoom{position:absolute;right:14px;bottom:14px;margin:0;display:flex;flex-direction:column;gap:8px}
+.fs-zoom button{width:42px;height:42px;padding:0;border-radius:50%;font-size:1.2rem;line-height:1;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#fs-tools,#fs-selbar{flex:none!important;overflow:visible;flex-wrap:nowrap}
+.fs-row{display:flex;gap:6px}.fs-row[hidden]{display:none}
+.fs-dock .fs-row button{flex:1 1 0;min-width:0;min-height:48px;padding:0;font-size:1.2rem}
+.fs-ctx{display:flex;gap:8px;align-items:center}.fs-ctx span{flex:1;font-size:.88rem}
+.fs-more{display:flex;flex-direction:column;gap:8px;background:var(--chip);border-radius:10px;padding:8px}
+.fs-more label{display:flex;align-items:center;gap:8px}.fs-more select{width:auto;flex:1}
+.fs-quick{min-height:0}
+.fs-gbtns{left:100%;top:50%;transform:translateY(-50%);margin:0 0 0 6px}
+.fs-gbtns button{width:34px;height:34px;font-size:1rem}
+
+/* 3 Dec (Gap): no rubber-band pull of the page/header; a open dialog (Fill & Sign) locks the page behind it */
+html,body{overscroll-behavior-y:none}
+body:has(dialog[open]){overflow:hidden}
+dialog{overscroll-behavior:contain}
