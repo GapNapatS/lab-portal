@@ -9,12 +9,13 @@ const fs = require('fs');
 const path = require('path');
 const { Client } = require('pg');
 
-const REF = 'besicdfanpioxyteqlrg';
+const TARGET = require('../scripts/target.js'); // beta unless LAB_TARGET=prod
+const REF = TARGET.ref;
 const conn = {
-  host: 'aws-0-ap-southeast-1.pooler.supabase.com', port: 5432, database: 'postgres',
-  user: 'postgres.' + REF, password: process.env.SUPABASE_DB_PASSWORD, ssl: require('../scripts/db_ssl.js'),
+  host: TARGET.host, port: 5432, database: 'postgres',
+  user: 'postgres.' + REF, password: TARGET.password, ssl: require('../scripts/db_ssl.js'),
 };
-if (!process.env.SUPABASE_DB_PASSWORD) { console.error('SUPABASE_DB_PASSWORD not set: load ~/.lab-portal/secrets.env first'); process.exit(1); }
+if (!TARGET.password) { console.error(TARGET.pwEnv + ' not set: load ~/.lab-portal/secrets.env first'); process.exit(1); }
 const MIG = path.join(__dirname, '..', 'supabase', 'migrations');
 
 // Fixed ids so failures are readable. Names are fictional.
