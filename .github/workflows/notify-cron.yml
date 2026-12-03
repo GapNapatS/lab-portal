@@ -14,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: "scripts\ntests/package.json\ntests/package-lock.json", sparse-checkout-cone-mode: false }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with: { node-version: 22 }
       - run: cd tests && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
       - run: node scripts/notify_cron.js
