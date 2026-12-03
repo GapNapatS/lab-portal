@@ -4,7 +4,7 @@
 const WORDING_APPROVED = true;   // Gap OK'd all 12 wordings, 3 Dec
 const NKIND = {
   submission: ['📥', 'New submission to check'], signature: ['✍️', 'Document waiting for your signature'], signature_nudge: ['✍️', 'Still waiting for your signature'],
-  mention: ['💬', 'You were mentioned in chat'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'You have a task due tomorrow'], late: ['⚠️', 'A task is overdue'],
+  mention: ['💬', 'You were mentioned in chat'], news_mention: ['📰', 'You were mentioned in News'], assigned: ['📝', 'New task for you'], reminder: ['⏰', 'You have a task due tomorrow'], late: ['⚠️', 'A task is overdue'],
   escalation: ['⚠️', 'A task is still overdue'], move_request: ['📅', 'Deadline move requested'], move_decision: ['📅', 'Your deadline request was answered'], checked: ['✅', 'Your submission was checked'],
 };
 const wasOn = () => { try { return localStorage.getItem('pushOn') === '1'; } catch { return false; } };
@@ -92,6 +92,11 @@ async function notifyGo(target) {
       }
     }
     else if (type === 'moves') await moveDecisionDialog(id);
+    else if (type === 'news') {   // a News post that named me: land on it
+      S.tab = 'news'; S.compose = null; render(); await new Promise(res => setTimeout(res, 800));
+      const el = document.querySelector(`[data-post="${id}"]`);
+      if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('pulse'); setTimeout(() => el.classList.remove('pulse'), 2500); }
+    }
     else if (type === 'task') {
       const d = await loadProjects();
       if (d.tasks.some(t => t.id === id)) { S.tab = 'projects'; S.compose = null; render(); await openCard(id, d); }

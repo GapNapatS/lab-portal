@@ -1,5 +1,8 @@
 // Lab Portal front end. All access rules are enforced by the database (row-level security);
 // this file only decides what to show. Times are shown and typed in Bangkok time.
+// Version shown in the footer and account menu: read from this file's own ?v= stamp (release = v0.5.0, beta = beta-<commit>)
+const APP_VER = (/[?&]v=([^&]+)/.exec(document.currentScript?.src || '') || [])[1] || 'dev';
+document.querySelector('footer')?.insertAdjacentHTML('beforeend', ` <span class="dim" id="ver">· ${APP_VER}</span>`);
 const sb = supabase.createClient(LAB.url, LAB.anonKey, { auth: { flowType: 'pkce' } });   // PKCE: the sign-in code, not the token, travels in the address bar (security fix 6, 3 Dec 2026)
 // Student view is read-only: every write is stopped here, before it reaches the database.
 const RO = 'Student view: nothing is saved. Exit it (account menu) to make changes.';
@@ -117,6 +120,7 @@ function accountMenu() {
       ${typeof gsHow === 'function' ? '<button class="menu-item" id="open-gs"><span class="mi">❓</span>How this works</button>' : ''}
       <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
       <div class="menu-sep"></div>
+      <div class="dim" style="padding:4px 12px;font-size:12px">Lab Portal ${APP_VER}</div>
       <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
     document.getElementById('open-settings').onclick = () => { close(); guard(() => openSettings('profile')); };
     const gsb = document.getElementById('open-gs'); if (gsb) gsb.onclick = () => { close(); guard(gsHow); };
@@ -796,6 +800,7 @@ function lightbox(list, urls, start) {
 async function viewNews() {
   const my = S.seq;
   const L = await lookups();
+  S.newsChans = must(await sb.from('channels').select('id,name').order('name'));
   const items = must(await sb.from('announcements').select('*').order('created_at', { ascending: false }).limit(100)).filter(a => seesGroup(a.group_id));
   const ids = items.map(a => a.id);
   const [reads, photos] = ids.length ? await Promise.all([sb.from('announcement_reads').select('*').in('announcement_id', ids),
@@ -819,9 +824,11 @@ async function viewNews() {
   const seenBlock = (a) => {   // admin only; members are never shown this
     const audience = a.group_id ? people.filter(p => gm.some(g => g.group_id === a.group_id && g.member_id === p.id)) : people;
     const v = views.filter(x => x.announcement_id === a.id);
-    const seen = audience.filter(p => v.some(x => x.member_id === p.id)), not = audience.filter(p => !seen.includes(p));
+    const rd = reads.filter(x => x.announcement_id === a.id);   // pressing "I've read this" also counts as seen (a very tall post may never reach 60% on screen)
+    const when = (p) => v.find(x => x.member_id === p.id)?.first_seen_at || rd.find(x => x.member_id === p.id)?.read_at;
+    const seen = audience.filter(p => when(p)), not = audience.filter(p => !seen.includes(p));
     return `<details class="seen"><summary>👁 Seen by ${seen.length} of ${audience.length} <span class="dim">(only you see this)</span></summary>
-      ${seen.length ? `<p>Seen: ${seen.map(p => `${esc(p.name)} <span class="dim">(${short(v.find(x => x.member_id === p.id).first_seen_at)})</span>`).join(', ')}</p>` : ''}
+      ${seen.length ? `<p>Seen: ${seen.map(p => `${esc(p.name)} <span class="dim">(${short(when(p))})</span>`).join(', ')}</p>` : ''}
       ${not.length ? `<p class="dim">Not seen yet: ${not.map(p => esc(p.name)).join(', ')}</p>` : ''}</details>`;
   };
   const card = (a) => {
@@ -831,7 +838,7 @@ async function viewNews() {
       <div class="fb-head">${av(a.author_id || '', name)}<div class="fb-who"><b>${esc(name)}</b>
         <span class="dim" title="${esc(fmt(a.created_at))}">${ago(a.created_at)}${a.edited_at ? ' · edited' : ''} · ${a.group_id ? '👥 ' + esc(L.gname[a.group_id] || 'group') : '🌐 Lab'}</span></div>
         ${own || isAdmin() ? `<button class="fb-more" data-more="${a.id}" aria-label="Post options">⋯</button>` : ''}</div>
-      <div class="fb-body"><h2>${esc(a.title)}</h2>${a.body ? `<div class="fb-text">${esc(a.body)}</div>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}</div>
+      <div class="fb-body"><h2>${esc(a.title)}</h2>${a.body ? `<div class="fb-text">${showMentions(a.body, L)}</div>` : ''}${a.ai_written ? `<p class="signoff">${SIGN_OFF}</p>` : ''}</div>
       ${photoGrid(photos.filter(p => p.announcement_id === a.id), urls)}
       ${r.length ? `<div class="fb-count dim">✓ Read by ${r.map(x => esc(L.name[x.member_id] || '?')).join(', ')}</div>` : ''}
       ${isAdmin() ? '' : `<div class="fb-actions"><button class="read-btn ${mine ? 'on' : ''}" data-read="${a.id}">${mine ? "✓ I've read this" : "I've read this"}</button></div>`}
@@ -842,7 +849,7 @@ async function viewNews() {
         <button class="pill-icon" id="c-photo" title="Add photos" aria-label="Post with photos">🖼️</button></div>
       <div id="c-form" hidden>
         <input id="n-title" maxlength="120" placeholder="Headline">
-        <textarea id="n-body" placeholder="Say more (optional)"></textarea>
+        <div class="mp-wrap"><div id="n-pop" class="mention-pop" hidden></div><textarea id="n-body" placeholder="Say more (optional). Type @ to mention someone, # for a channel"></textarea></div>
         <div id="n-thumbs" class="thumbs"></div>
         <div class="c-row"><label class="attach-btn">🖼️ Photos<input type="file" id="n-photos" accept="image/*" multiple hidden></label>
           ${targetSelect('n-to', L.groups)}</div>
@@ -861,12 +868,13 @@ async function viewNews() {
     const thumbs = () => { document.getElementById('n-thumbs').innerHTML = files.map((f, i) => `<span class="thumb"><img src="${URL.createObjectURL(f)}" alt=""><button data-unpick="${i}" aria-label="Remove photo">✕</button></span>`).join('');
       document.querySelectorAll('[data-unpick]').forEach(b => b.onclick = () => { files.splice(+b.dataset.unpick, 1); thumbs(); }); };
     pick.onchange = () => { files = files.concat([...pick.files].filter(f => f.type.startsWith('image/'))).slice(0, 20); pick.value = ''; thumbs(); };
+    mentionPicker(document.getElementById('n-body'), document.getElementById('n-pop'), L);
     document.getElementById('n-cancel').onclick = () => render();
     document.getElementById('n-post').onclick = () => guard(async () => {
       const title = document.getElementById('n-title').value.trim(); if (!title) throw new Error('Give it a headline.');
       const btn = document.getElementById('n-post'); btn.disabled = true; btn.textContent = files.length ? 'Uploading…' : 'Posting…';
       try {
-        const a = must(await sb.from('announcements').insert({ title, body: document.getElementById('n-body').value.trim(),
+        const a = must(await sb.from('announcements').insert({ title, body: toStored(document.getElementById('n-body').value.trim(), L),
           group_id: document.getElementById('n-to').value || null, email_on_post: document.getElementById('n-email').checked }).select('id').single());
         const rows = [];
         for (const [i, f] of files.entries()) {
@@ -880,11 +888,13 @@ async function viewNews() {
     });
     if (S.compose === 'news') { S.compose = null; open(false); }
   }
+  $view().querySelectorAll('.fb-text [data-pid]').forEach(el => { el.style.cursor = 'pointer'; el.onclick = () => { if (S.people) profileCard(el.dataset.pid); }; });
+  $view().querySelectorAll('.fb-text [data-cid]').forEach(el => el.onclick = (e) => { e.preventDefault(); S.chan = el.dataset.cid; S.chatPane = 'chat'; S.tab = 'chat'; render(); });
   $view().querySelectorAll('[data-photo]').forEach(b => b.onclick = () => { const [aid, i] = b.dataset.photo.split('|'); lightbox(photos.filter(p => p.announcement_id === aid), urls, +i); });
   $view().querySelectorAll('[data-read]').forEach(b => b.onclick = () => guard(async () => {
     const id = b.dataset.read;
     if (b.classList.contains('on')) must(await sb.from('announcement_reads').delete().eq('announcement_id', id).eq('member_id', S.user.id));
-    else must(await sb.from('announcement_reads').insert({ announcement_id: id }));
+    else { must(await sb.from('announcement_reads').insert({ announcement_id: id })); sb.rpc('mark_seen', { ids: [id] }).then(() => {}, () => {}); }
     render();
   }));
   $view().querySelectorAll('[data-more]').forEach(b => b.onclick = () => {
@@ -892,11 +902,12 @@ async function viewNews() {
     dialog(`<div class="choose">${own ? '<button id="p-edit"><span class="big">✏️</span><span><b>Edit post</b><small>Change the headline or text</small></span></button>' : ''}
       <button id="p-del"><span class="big">🗑️</span><span><b>Delete post</b><small>Removes it and its photos for everyone</small></span></button></div>`);
     if (own) document.getElementById('p-edit').onclick = () => {
-      dialog(`<h2>Edit post</h2><label>Headline</label><input id="e-title" maxlength="120" value="${esc(a.title)}"><label>Text</label><textarea id="e-body">${esc(a.body)}</textarea>
+      dialog(`<h2>Edit post</h2><label>Headline</label><input id="e-title" maxlength="120" value="${esc(a.title)}"><label>Text</label><div class="mp-wrap"><div id="e-pop" class="mention-pop" hidden></div><textarea id="e-body">${esc(toTyped(a.body, L))}</textarea></div>
         <p><button class="primary" id="e-save">Save</button></p>`);
+      mentionPicker(document.getElementById('e-body'), document.getElementById('e-pop'), L);
       document.getElementById('e-save').onclick = () => guard(async () => {
         const title = document.getElementById('e-title').value.trim(); if (!title) throw new Error('Give it a headline.');
-        must(await sb.from('announcements').update({ title, body: document.getElementById('e-body').value.trim() }).eq('id', a.id));
+        must(await sb.from('announcements').update({ title, body: toStored(document.getElementById('e-body').value.trim(), L) }).eq('id', a.id));
         document.getElementById('dlg').close(); render();
       });
     };
@@ -918,9 +929,11 @@ function watchSeen() {
   const flush = () => { flushT = null; const ids = [...queue]; queue.clear(); if (ids.length) sb.rpc('mark_seen', { ids }).then(() => {}, () => {}); };
   S.obs = new IntersectionObserver((entries) => entries.forEach(e => {
     const id = e.target.dataset.post;
-    if (e.isIntersecting) { if (!timers.has(id)) timers.set(id, setTimeout(() => { queue.add(id); S.obs?.unobserve(e.target); flushT = flushT || setTimeout(flush, 500); }, 1500)); }
+    // 60% of the post, or 60% of the screen for a post taller than the screen (the plain 0.6 threshold can never be met by a tall post)
+    const enough = e.isIntersecting && e.intersectionRect.height >= Math.min(e.boundingClientRect.height * 0.6, innerHeight * 0.6);
+    if (enough) { if (!timers.has(id)) timers.set(id, setTimeout(() => { queue.add(id); S.obs?.unobserve(e.target); flushT = flushT || setTimeout(flush, 500); }, 1500)); }
     else { clearTimeout(timers.get(id)); timers.delete(id); }
-  }), { threshold: 0.6 });
+  }), { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1] });
   $view().querySelectorAll('[data-post]').forEach(el => S.obs.observe(el));
 }
 
@@ -1526,16 +1539,18 @@ async function channelForm(ch) {
 }
 
 // Mentions are stored as <@member id> (as Discord does) and typed as @Full Name.
+// channels a token can name: Chat's own list when Chat is open, else the list News loaded
+const chanList = () => S.chat?.chans || S.newsChans || [];
 const showMentions = (body, L) => esc(body)
   .replace(/&lt;@everyone&gt;/g, '<span class="mention me">@everyone</span>')
   .replace(/&lt;@&amp;([0-9a-f-]{36}|admins)&gt;/g, (_, id) => `<span class="mention role ${rolePingsMe(id) ? 'me' : ''}">@${esc(roleName(id))}</span>`)
-  .replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}">@${esc(L.name[id] || 'unknown')}</span>`)
-  .replace(/&lt;#c:([0-9a-f-]{36})&gt;/g, (_, id) => { const c = S.chat?.chans?.find(x => x.id === id); return c ? `<a href="#" class="flink" data-cid="${id}" title="Go to channel">#${esc(c.name)}</a>` : '<span class="dim">#private-channel</span>'; })
+  .replace(/&lt;@([0-9a-f-]{36})&gt;/g, (_, id) => `<span class="mention ${id === S.user.id ? 'me' : ''}" data-pid="${id}">@${esc(L.name[id] || 'unknown')}</span>`)
+  .replace(/&lt;#c:([0-9a-f-]{36})&gt;/g, (_, id) => { const c = chanList().find(x => x.id === id); return c ? `<a href="#" class="flink" data-cid="${id}" title="Go to channel">#${esc(c.name)}</a>` : '<span class="dim">#private-channel</span>'; })
   .replace(/&lt;#f:([0-9a-f-]{36})&gt;/g, (_, id) => `<a href="#" class="flink" data-fid="${id}" title="Open in Files">📎 ${esc(S.chat?.files?.[id]?.title || 'a file')}</a>`)
   .replace(/(https?:\/\/[^\s<]*[^\s<.,;:!?)])/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer" class="ext">${u.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)} ↗</a>`)
-  .replace(/:([a-z0-9_]{2,12}):/g, (all, n) => S.chat?.emo?.[n] ? emojiHtml(all) : all);
+  .replace(/(<[^>]*>)|:([a-z0-9_]{2,12}):/g, (all, tag, n) => tag || (S.chat?.emo?.[n] ? emojiHtml(all) : all));   // never inside a tag already built (a link's href)
 // Roles are groups (<@&group id>) plus "admins". Custom emoji are :name: (a small picture from the lab's shared library).
-const roleName = (id) => id === 'admins' ? 'admins' : (S.chat?.L?.groups?.find(g => g.id === id)?.name || 'group');
+const roleName = (id) => id === 'admins' ? 'admins' : (S.chat?.L?.groups?.find(g => g.id === id)?.name || S.people?.groups?.find(g => g.id === id)?.name || 'group');
 const rolePingsMe = (id) => id === 'admins' ? isAdmin() : (S.chat?.myGroups || []).includes(id);
 const pingsMe = (body) => { const b = body || ''; return b.includes(`<@${S.user.id}>`) || b.includes('<@everyone>') || [...b.matchAll(/<@&([0-9a-f-]{36}|admins)>/g)].some(x => rolePingsMe(x[1])); };
 const emojiHtml = (e) => /^:[a-z0-9_]{2,12}:$/.test(e) && S.chat?.emo?.[e.slice(1, -1)] ? `<img class="cemo" data-emo="${e.slice(1, -1)}" alt="${esc(e)}" title="${esc(e)}"${S.chat.emoUrl[S.chat.emo[e.slice(1, -1)].path] ? ` src="${S.chat.emoUrl[S.chat.emo[e.slice(1, -1)].path]}"` : ''}>` : esc(e);
@@ -1546,15 +1561,42 @@ async function loadEmojiUrls() {
 const fillEmoji = (root) => (root || document).querySelectorAll('img[data-emo]').forEach(i => { const e = S.chat?.emo?.[i.dataset.emo], u = e && S.chat.emoUrl[e.path]; if (u && i.getAttribute('src') !== u) i.src = u; });
 const toTyped = (body, L) => (body || '').replace(/<@everyone>/g, '@everyone').replace(/<@&([0-9a-f-]{36}|admins)>/g, (_, id) => '@' + roleName(id)).replace(/<@([0-9a-f-]{36})>/g, (_, id) => '@' + (L.name[id] || 'unknown'))
   .replace(/<#f:([0-9a-f-]{36})>/g, (_, id) => '📎 ' + (S.chat?.files?.[id]?.title || 'file'))
-  .replace(/<#c:([0-9a-f-]{36})>/g, (_, id) => '#' + (S.chat?.chans?.find(x => x.id === id)?.name || 'channel'));
+  .replace(/<#c:([0-9a-f-]{36})>/g, (_, id) => '#' + (chanList().find(x => x.id === id)?.name || 'channel'));
 function toStored(text, L) {
   const names = [...Object.entries(L.name), ...(L.groups || []).map(g => ['&' + g.id, g.name]), ['&admins', 'admins']].sort((a, b) => b[1].length - a[1].length);
   if (isAdmin()) text = text.split('@everyone').join('<@everyone>');
   for (const [id, n] of names) text = text.split('@' + n).join(`<@${id}>`);
-  for (const c of [...(S.chat?.chans || [])].sort((a, b) => b.name.length - a.name.length))
+  for (const c of [...chanList()].sort((a, b) => b.name.length - a.name.length))
     text = text.replace(new RegExp('(^|\\s)#' + c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=$|[\\s.,!?;:])', 'g'), (_, pre) => pre + `<#c:${c.id}>`);
   for (const [t, id] of Object.entries(S.chat?.links || {}).sort((a, b) => b[0].length - a[0].length)) text = text.split('📎 ' + t).join(`<#f:${id}>`);
   return text;
+}
+// @ and # picker for a plain textarea (News composer and edit box); Chat has its own, wired into its send box
+function mentionPicker(ta, pop, L) {
+  let sel = 0, hits = [];
+  const ctx = () => { const m = /([@#])([^@#\n]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? { t: m[1], q: m[2] } : null; };
+  const show = () => {
+    const c = ctx();
+    if (!c) hits = []; else {
+      const q = c.q.toLowerCase(), ok = (n) => { const l = n.toLowerCase(); return l.startsWith(q) || l.split(/\s+/).some(w => w.startsWith(q)); };
+      const pool = c.t === '#' ? chanList().map(x => x.name) : [...(isAdmin() ? ['everyone'] : []), 'admins', ...L.groups.map(g => g.name), ...Object.values(L.name)];
+      hits = [...new Set(pool)].filter(ok).slice(0, 8).map(n => [c.t, n]);
+    }
+    pop.hidden = !hits.length; sel = Math.min(sel, Math.max(hits.length - 1, 0));
+    pop.innerHTML = hits.map(([tt, n], i) => `<div class="${i === sel ? 'sel' : ''}" data-i="${i}">${tt}${esc(n)}</div>`).join('');
+  };
+  const pick = (i) => { const c = ctx(), pos = ta.selectionStart - c.q.length - 1, name = hits[i][1];
+    ta.value = ta.value.slice(0, pos) + c.t + name + ' ' + ta.value.slice(ta.selectionStart); ta.focus();
+    ta.selectionStart = ta.selectionEnd = pos + name.length + 2; hits = []; pop.hidden = true; };
+  pop.onmousedown = (e) => { const d = e.target.closest('[data-i]'); if (d) { e.preventDefault(); pick(+d.dataset.i); } };
+  ta.addEventListener('input', show);
+  ta.addEventListener('keydown', (e) => {
+    if (pop.hidden || !hits.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length; show(); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); pick(sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); pop.hidden = true; }
+  });
+  ta.addEventListener('blur', () => setTimeout(() => { pop.hidden = true; }, 150));
 }
 const IMG_RE = /\.(png|jpe?g|gif|webp|avif)$/i;
 const DIGEST_MARK = '✅ Digested up to here';   // scripts/feedback.js mark posts this; the chat folds everything before the latest one
