@@ -48,3 +48,7 @@ test('SC7 chat mute is wired in: header button, dialog, loaded mutes, bell kind'
   assert.ok(r('notify.js').includes("rpc('mute_channel'") && r('notify.js').includes("rpc('unmute_channel'") && r('notify.js').includes("chat: ['💬'"));
   assert.ok(r('app.js').includes("'🫀'"), 'the anatomical heart is in the picker');
 });
+test('SC8 a bare carriage return in a title cannot add a line to the .ics file', () => {
+  const t = S.schIcs({ ...ev, title: 'Hi\rEVIL:injected', notes: 'a\rb' });
+  assert.ok(!t.split('\r\n').some(l => l.startsWith('EVIL')) && !t.includes('\rEVIL'));
+});

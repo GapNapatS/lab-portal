@@ -19,7 +19,7 @@ function schOutlookUrl(ev) {
   const p = new URLSearchParams({ path: '/calendar/action/compose', rru: 'addevent', subject: ev.title, startdt: new Date(ev.starts_at).toISOString(), enddt: new Date(schEnd(ev)).toISOString(), body: schText(ev), location: ev.location || '' });
   return 'https://outlook.office.com/calendar/0/deeplink/compose?' + p.toString();
 }
-const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1');
+const icsEsc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\r\n|\r|\n/g, '\\n').replace(/([,;])/g, '\\$1');
 function schIcs(ev) {
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Lab Portal//Schedule//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT', 'UID:' + ev.id + '@lab-portal', 'DTSTAMP:' + schStamp(Date.now()),
     'DTSTART:' + schStamp(ev.starts_at), 'DTEND:' + schStamp(schEnd(ev)), 'SUMMARY:' + icsEsc(ev.title), ev.location ? 'LOCATION:' + icsEsc(ev.location) : '', schText(ev) ? 'DESCRIPTION:' + icsEsc(schText(ev)) : '',

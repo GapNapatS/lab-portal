@@ -109,3 +109,14 @@ test('CM10 the new bell kind is accepted; a made-up kind is still refused', () =
   await root("insert into public.notifications (member_id, kind, title, target) values ($1, 'chat', 'x', $2)", [U.m1, 'chan:' + U.admin]);
   await assert.rejects(root("insert into public.notifications (member_id, kind, title) values ($1, 'evil', 'x')", [U.m1]));
 }));
+
+test('CM11 the push sender is woken only when a notice was really written', () => withTx(async ({ root }) => {
+  await fresh(root); await chan(root);
+  const calls = async () => Number((await root("select count(*) n from net.http_request_queue"))[0].n);
+  await root("insert into private.push_config (key, value) values ('url', 'https://example.invalid/push'), ('secret', 'x') on conflict (key) do update set value = excluded.value");
+  await say(root, U.m1, 'one');                                   // writes notices -> wakes the sender
+  const after1 = await calls();
+  assert.ok(after1 >= 1);
+  await say(root, U.m1, 'two');                                   // everyone already has an unread notice -> nothing to send
+  assert.equal(await calls(), after1);
+}));

@@ -76,3 +76,38 @@ test('EV6 a person cannot be invited twice, and a deleted group or member takes 
   await root('delete from public.groups where id = $1', [G.g2]);
   assert.equal((await root('select 1 from public.event_groups')).length, 0);
 }));
+
+// ---- security gate fixes (ev2) ----
+test('EV7 a lead invites only groups they lead; an admin may invite any group', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  const e = await mk(as, U.lead);
+  await as(U.lead, 'insert into public.event_groups (event_id, group_id) values ($1, $2)', [e, G.g1]);
+  await assert.rejects(as(U.lead, 'insert into public.event_groups (event_id, group_id) values ($1, $2)', [e, G.g2]));
+  await as(U.admin, 'insert into public.event_groups (event_id, group_id) values ($1, $2)', [e, G.g2]);
+}));
+
+test('EV8 signed-out callers get nothing: no table, no helper function', () => withTx(async ({ as }) => {
+  for (const t of ['events', 'event_members', 'event_groups']) await assert.rejects(as(null, `select 1 from public.${t}`), /permission denied/);
+  await assert.rejects(as(null, 'select public.can_see_event($1)', [G.g1]), /permission denied/);
+  await assert.rejects(as(null, 'select public.can_manage_event($1)', [G.g1]), /permission denied/);
+}));
+
+test('EV9 forgetting a person removes their mutes, invitations and own events; past events go after a year', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  const CHX = '00000000-0000-4000-e000-0000000000d9';
+  await root("insert into public.channels (id, name, group_id, created_by) values ($1, 'forgetme', $2, $3)", [CHX, G.g1, U.admin]);
+  await as(U.m1, 'select public.mute_channel($1, 60)', [CHX]);
+  const own = await mk(as, U.admin, { title: 'Admin event' });
+  await as(U.admin, 'insert into public.event_members (event_id, member_id) values ($1, $2)', [own, U.m1]);
+  await root("update public.members set role = 'member' where false");
+  const lead = await mk(as, U.lead, { title: 'Lead event' });
+  await root('select * from private.forget_member($1, true)', [U.lead]);
+  assert.equal((await root('select 1 from public.events where id = $1', [lead])).length, 0, 'their own event goes');
+  await root('select * from private.forget_member($1, true)', [U.m1]);
+  assert.equal((await root('select 1 from public.channel_mutes where member_id = $1', [U.m1])).length, 0);
+  assert.equal((await root('select 1 from public.event_members where member_id = $1', [U.m1])).length, 0);
+  assert.equal((await root('select 1 from public.events where id = $1', [own])).length, 1, "someone else's event stays");
+  await root("insert into public.events (title, starts_at, created_by) values ('ancient', now() - interval '2 years', $1)", [U.admin]);
+  const dry = await root("select n from private.apply_retention(true) where what = 'past events'");
+  assert.equal(Number(dry[0].n), 1);
+}));
