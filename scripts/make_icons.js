@@ -22,9 +22,29 @@ const mark = (u, v) => L(u, v) || Pm(u, v);
 const BLUE = [10, 92, 255], WHITE = [255, 255, 255];
 const icon = (full) => (u, v) => (full || inRound(u, v, .22)) ? [...(mark(u, v) ? WHITE : BLUE), 1] : [0, 0, 0, 0];
 const badge = (u, v) => mark(u, v) ? [255, 255, 255, 1] : [0, 0, 0, 0];
+// BETA variant (Gap, 3 Dec): red, with a BETA band, so the test app can never be mistaken for the real one on the Home Screen.
+const FONT = { B: ['1110', '1001', '1110', '1001', '1001', '1001', '1110'], E: ['1111', '1000', '1110', '1000', '1000', '1000', '1111'], T: ['1111', '0100', '0100', '0100', '0100', '0100', '0100'], A: ['0110', '1001', '1001', '1111', '1001', '1001', '1001'] };
+const RED = [192, 57, 43], WORD = 'BETA';
+function betaPx(full) {
+  return (u, v) => {
+    if (!full && !inRound(u, v, .22)) return [0, 0, 0, 0];
+    if (v >= .70) {   // band: white with red letters (4 letters x 4 cols, 1 col gap, 7 rows)
+      const gx = (u - .14) / .72 * (WORD.length * 5 - 1), gy = (v - .745) / .20 * 7;
+      const ci = Math.floor(gx / 5), col = Math.floor(gx % 5), row = Math.floor(gy);
+      if (ci >= 0 && ci < 4 && col < 4 && row >= 0 && row < 7 && FONT[WORD[ci]][row][col] === '1') return [...RED, 1];
+      return [255, 255, 255, 1];
+    }
+    const sv = (v - .02) / .72 * 1.0;   // LP squeezed into the area above the band
+    const w = (uu, vv) => L(uu, vv) || Pm(uu, vv);
+    return w(u, (v - .06) / .70 * .9 + .08) ? [255, 255, 255, 1] : [...RED, 1];
+  };
+}
 const dir = path.join(__dirname, '..', 'icons'); fs.mkdirSync(dir, { recursive: true });
 fs.writeFileSync(path.join(dir, 'icon-512.png'), png(512, icon(false)));
 fs.writeFileSync(path.join(dir, 'icon-192.png'), png(192, icon(false)));
 fs.writeFileSync(path.join(dir, 'apple-touch-icon.png'), png(180, icon(true)));   // iOS rounds the corners itself: full-bleed square
 fs.writeFileSync(path.join(dir, 'badge-96.png'), png(96, badge));
+fs.writeFileSync(path.join(dir, 'beta-icon-512.png'), png(512, betaPx(false)));
+fs.writeFileSync(path.join(dir, 'beta-icon-192.png'), png(192, betaPx(false)));
+fs.writeFileSync(path.join(dir, 'beta-apple-touch-icon.png'), png(180, betaPx(true)));
 console.log('icons written to ' + dir);

@@ -42,3 +42,13 @@ test('RL7 CHANGELOG line format and rollback target choice', () => {
   assert.throws(() => L.rollbackTarget(['v0.1.0'], 'v0.1.0'), /nothing to roll back/);
   assert.throws(() => L.rollbackTarget(['v0.1.0', 'v0.2.0'], 'v0.2.0', 'v0.9.0'), /not a release/);
 });
+
+test('RL8 the beta build swaps in the red BETA icons (Home Screen icon, manifest, push icon) and the real copy keeps the blue ones', () => {
+  const fs = require('fs'), p = (f) => fs.readFileSync(require('path').join(__dirname, '..', f), 'utf8');
+  const out = L.toBeta({ 'index.html': p('index.html'), 'config.js': p('config.js'), 'manifest.webmanifest': p('manifest.webmanifest'), 'sw.js': p('sw.js') }, BETA);
+  assert.match(out['index.html'], /icons\/beta-apple-touch-icon\.png/); assert.ok(!/href="icons\/apple-touch-icon\.png"/.test(out['index.html']));
+  assert.match(out['manifest.webmanifest'], /beta-icon-192\.png/); assert.match(out['manifest.webmanifest'], /beta-icon-512\.png/); assert.ok(!/"icons\/icon-/.test(out['manifest.webmanifest']));
+  assert.match(out['sw.js'], /beta-icon-192\.png/);
+  for (const f of ['beta-icon-192.png', 'beta-icon-512.png', 'beta-apple-touch-icon.png']) assert.ok(fs.existsSync(require('path').join(__dirname, '..', 'icons', f)), f);
+  assert.match(p('manifest.webmanifest'), /"icons\/icon-192\.png"/, 'the real manifest is untouched');
+});
