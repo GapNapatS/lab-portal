@@ -2,6 +2,7 @@
 // Row 15b step 4: WHAT the 5-minute cron should add to the bell list, as one pure function (no database, no network).
 // Uses the tested rules in notify_rules.js (N1-N29). Tests: tests/notify_cron.test.js.
 // The database's unique (member_id, dedupe_key) makes a second run a no-op, so the cron may overlap, repeat or catch up safely.
+'use strict';
 import * as R from './notify_rules.mjs';
 const DAY = 24 * 3600 * 1000;
 
@@ -35,7 +36,7 @@ function plan(snapshot, now) {
     const at = R.nextSignatureNudge({ createdAt: s.createdAt, lastNudgeAt: s.lastNudgeAt, snoozeUntil: s.snoozeUntil });
     if (now >= at) { for (const a of snapshot.adminIds || []) add(a, 'signature_nudge', s.title, 'sig:' + s.id, `signudge:${s.id}:${at.getTime()}`); nudged.push({ id: s.id, at: now }); }
   }
-  for (const s of snapshot.submissions || []) add(s.memberId, 'checked', s.title, 'task:' + s.taskId, 'chk:' + s.id);   // "your submission was checked" (the done-check itself: doneCheck in notify_rules)
+  // no automatic "submission checked" notice (Gap 3 Dec): that notice will exist only when Gap marks a submission as reviewed (not built yet)
   return { items, nudged };
 }
 export { plan };

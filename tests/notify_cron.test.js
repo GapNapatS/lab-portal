@@ -50,7 +50,7 @@ test('NC7 signature nudge: 2 days after it arrived, then every 2 days with no ca
   assert.equal(plan({ signatures: [sig({ snoozeUntil: bkk('2026-12-10 10:00') })], adminIds: ['gap'] }, bkk('2026-12-08 10:00')).items.length, 0, 'moved: quiet until the new date');
   assert.equal(plan({ signatures: [sig({ snoozeUntil: bkk('2026-12-10 10:00') })], adminIds: ['gap'] }, bkk('2026-12-10 10:00')).items.length, 1);
 });
-test('NC8 a fresh submission tells the student it was checked (one per submission)', () => {
+test('NC8 a fresh submission does NOT tell the student anything (the "checked" notice waits for Gap marking it reviewed)', () => {
   const r = plan({ submissions: [{ id: 'x1', memberId: 'a', taskId: 't1', title: 'Write the report', submittedAt: bkk('2026-12-09 10:00') }] }, bkk('2026-12-09 10:03'));
-  assert.deepEqual(r.items.map(i => [i.memberId, i.kind, i.dedupe]), [['a', 'checked', 'chk:x1']]);
+  assert.deepEqual(r.items.filter(i => i.kind === 'checked'), []);
 });

@@ -269,3 +269,18 @@ test('NB19 the 5-minute reminder job runs inside the database (pg_cron calls the
   assert.equal((await root("select has_function_privilege('anon', 'private.kick_cron()', 'execute') a, has_function_privilege('authenticated', 'private.kick_cron()', 'execute') b"))[0].a, false);
   assert.equal((await root("select has_function_privilege('authenticated', 'private.kick_cron()', 'execute') b"))[0].b, false);
 }));
+
+test('NB20 a removed member reads NOTHING from any table (own notices and devices included) and cannot call the notification functions', () => withTx(async ({ as, root }) => {
+  await root("insert into public.notifications (member_id, kind, title) values ($1, 'assigned', 'old')", [U.m1]);
+  await root("update public.members set status = 'removed' where id = $1", [U.m1]);
+  const tables = (await root("select tablename t from pg_tables where schemaname = 'public' order by 1")).map(r => r.t);
+  const leaks = [];
+  for (const t of tables) {
+    const rows = await as(U.m1, `select count(*)::int n from public."${t}"`).catch(() => [{ n: 0 }]);
+    if (t !== 'members' && rows[0].n > 0) leaks.push(t + ':' + rows[0].n);
+  }
+  assert.deepEqual(leaks, [], 'a removed member can still read these tables');
+  assert.equal((await as(U.m1, 'select count(*)::int n from storage.objects'))[0].n, 0, 'and no stored files');
+  await as(U.m1, 'select public.mark_notifications_read()');
+  assert.equal((await root('select count(*)::int n from public.notifications where member_id = $1 and read_at is not null', [U.m1]))[0].n, 0, 'a removed member changes nothing');
+}));
