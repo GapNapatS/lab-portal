@@ -6,3 +6,4 @@
 - v0.4.1 (2026-12-03): Practice step: attach a file and describe it
 - v0.5.0 (2026-12-03): News @ and # mentions, seen-tracking fix, version shown, Welcome file Settings section
 - v0.5.1 (2026-12-03): What's new list in the account menu
+- v1.0.0 (2026-12-03): v1.0.0: view as lead, badge fixes, News mention push
