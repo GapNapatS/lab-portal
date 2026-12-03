@@ -2031,7 +2031,10 @@ async function refreshBadges() {
     const chat = (un.data || []).reduce((n, r) => n + Number(r.unread || 0), 0);
     const seenIds = new Set(seen.data || []);
     const news = (ann.data || []).filter(a => !seenIds.has(a.id) && a.author_id !== S.user.id).length;
-    const bd = { tasks, chat, news };
+    // Projects: cards that are mine, open and not done; members only (Gap 3 Dec: his own cards would keep a permanent number on his tab)
+    const projects = isAdmin() ? 0 : d.tasks.filter(t => t.project_id && t.status === 'open' && !t.done_at && t.owner_id === S.user.id
+      && !(d.parts.some(p => p.task_id === t.id) && d.parts.filter(p => p.task_id === t.id).every(p => done.has(p.id)))).length;
+    const bd = { tasks, projects, chat, news };
     if (JSON.stringify(bd) !== JSON.stringify(S.bd)) {
       S.bd = bd;
       document.querySelectorAll('#bar [data-tab]').forEach(b => { b.querySelector('.tab-badge')?.remove(); const n = bd[b.dataset.tab];
