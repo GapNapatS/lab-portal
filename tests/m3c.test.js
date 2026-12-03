@@ -12,7 +12,7 @@ const seeObjs = async (as, u) => (await as(u, "select name from storage.objects 
 test('P1 news photos bucket: private, images only, 10 MB cap', () => withTx(async ({ root }) => {
   const [b] = await root("select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'news'");
   assert.equal(b.public, false); assert.equal(Number(b.file_size_limit), 10485760);
-  assert.deepEqual(b.allowed_mime_types, ['image/*']);
+  assert.deepEqual(b.allowed_mime_types, ['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 }));
 test('P2 only the post\'s author uploads photos into it (folder = post id)', () => withTx(async ({ as, refused }) => {
   const lab = await ann(as), g1 = await ann(as, U.lead, G.g1);

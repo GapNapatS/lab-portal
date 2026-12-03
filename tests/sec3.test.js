@@ -22,6 +22,7 @@ test('SR2 Chula and allowlisted addresses are never logged; unverified, empty or
 }));
 
 test('SR3 the day cap: 50 new requests are logged, the 51st is refused and not logged, a known one still counts up', () => withTx(async ({ as, root }) => {
+  await root('delete from private.signup_requests');   // live requests must not count toward the test's cap (rolled back)
   for (let i = 0; i < 50; i++) assert.equal(allowed(await hook(root, `bot${i}@gmail.com`)), false);
   assert.equal((await list(as)).length, 50);
   const r = await hook(root, 'late@gmail.com'); assert.equal(allowed(r), false); assert.match(r.error.message, /invite-only/i);

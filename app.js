@@ -42,6 +42,7 @@ function signedOut() {
     <button class="primary" id="chula">Sign in with your Chula account</button>
     <button id="gmail">Sign in with Google (personal Gmail)</button>
     <p class="dim">Use the same account every time: your tasks and submissions belong to the account you joined with.</p>
+    <p class="dim">Before you sign in, read how the lab handles your data: <a href="privacy.html">privacy notice</a>.</p>
     <p id="auth-err" class="dim" role="alert" hidden style="color:#b3261e"></p></div>`;
   // Sign-up refused by the server (invite-only): the reason comes back in the address; show it as plain text, then clean the address
   const ap = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, '')), why = ap.get('error_description') || (ap.get('error') ? 'Sign-in did not work. Try again.' : '');
@@ -550,7 +551,7 @@ function cardForm(t, d, p, stageId, col) {
 // online = the site is open and in front; away = open but hidden (other tab, phone screen off); no dot colour = offline.
 function startPresence() {
   if (S.pres) return;
-  const ch = sb.channel('lab-online', { config: { presence: { key: S.user.id } } });
+  const ch = sb.channel('lab-online', { config: { private: true, presence: { key: S.user.id } } });
   const mine = () => ({ state: document.hidden ? 'away' : 'online' });
   ch.on('presence', { event: 'sync' }, () => {
     S.online = {};
@@ -723,14 +724,17 @@ const SIGN_OFF = 'Written by AI, approved by Aj Gap.';
 const firstName = () => (S.me?.name || '').split(/\s+/)[0] || 'there';
 // Shrink photos before upload (long side 1600 px, JPEG) so the free 1 GB lasts; GIFs and small files go as they are.
 async function shrink(file) {
-  if (!/^image\/(jpeg|png|webp|heic|heif)$/.test(file.type) || file.size < 400e3) return { blob: file, ext: safeExt(file.name) || '.jpg' };
+  const okType = /^image\/(jpeg|png|gif|webp)$/.test(file.type);   // the news bucket takes only these (no SVG); anything else is converted to JPEG here
+  if (okType && (file.type === 'image/gif' || file.size < 400e3)) return { blob: file, ext: safeExt(file.name) || '.jpg' };
   try {
     const bmp = await createImageBitmap(file), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
     const cv = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
     cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
     const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.85));
-    return blob && blob.size < file.size ? { blob, ext: '.jpg', w: cv.width, h: cv.height } : { blob: file, ext: safeExt(file.name) };
-  } catch { return { blob: file, ext: safeExt(file.name) }; }
+    if (blob && (!okType || blob.size < file.size)) return { blob, ext: '.jpg', w: cv.width, h: cv.height };
+  } catch {}
+  if (okType) return { blob: file, ext: safeExt(file.name) || '.jpg' };
+  throw new Error('This photo type cannot be used. Please send a JPG or PNG.');
 }
 const photoGrid = (ps, urls) => {
   if (!ps.length) return '';
@@ -1398,7 +1402,7 @@ async function viewChat() {
           <button class="primary" id="m-send">Send</button></div><div id="m-filename" class="dim"></div><div id="typing" class="dim small-note"></div><div id="emoji-pop" class="emoji-pop" hidden></div></div>`
       : '<div class="pane-head"><span class="dim">No channels yet.</span></div>'}</section></div>`;
   renderSide();
-  S.rt = sb.channel('chat-live')
+  S.rt = sb.channel('chat-live', { config: { private: true } })
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (p) => onNewMessage(p.new))
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'messages', filter: 'channel_id=eq.' + S.chan }, (p) => {
       const i = C.msgs.findIndex(m => m.id === p.new.id); if (i >= 0) { C.msgs[i] = p.new; renderMsgs(); } })
@@ -1834,7 +1838,7 @@ function bindChat() {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send.click(); }
   };
   // typing indicator (Realtime broadcast, nothing stored)
-  const tch = S.tch = sb.channel('typing:' + S.chan, { config: { broadcast: { self: false } } });
+  const tch = S.tch = sb.channel('typing:' + S.chan, { config: { private: true, broadcast: { self: false } } });
   const paintTyping = () => { const now = Date.now(), who = Object.entries(C.typing).filter(([, t]) => now - t < 4000).map(([id]) => (C.L.name[id] || 'Someone').split(/\s+/)[0]);
     const el = document.getElementById('typing'); if (el) el.textContent = who.length ? (who.length > 2 ? 'Several people are typing…' : who.join(' and ') + (who.length > 1 ? ' are' : ' is') + ' typing…') : ''; };
   tch.on('broadcast', { event: 'typing' }, ({ payload }) => { C.typing[payload.id] = Date.now(); paintTyping(); setTimeout(paintTyping, 4200); }).subscribe();
@@ -1893,7 +1897,7 @@ function bindChat() {
 // The PDF is stamped in the admin's browser (pdf.js draws the page, pdf-lib places the signature image); nothing leaves Supabase.
 const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
 async function pdfTools() {
-  await Promise.all([loadScript('vendor/pdf-3.11.174.min.js'), loadScript('vendor/pdf-lib-1.17.1.min.js'), loadScript('vendor/fontkit-1.1.1.umd.min.js'), loadScript('fillsign.js?v=m7h')]);
+  await Promise.all([loadScript('vendor/pdf-3.11.174.min.js'), loadScript('vendor/pdf-lib-1.17.1.min.js'), loadScript('vendor/fontkit-1.1.1.umd.min.js'), loadScript('fillsign.js?v=m7i')]);
   window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker-3.11.174.min.js';
 }
 const SIGCHIP = { pending: '⏳ waiting for Gap', signed: '✅ signed', declined: '✖ declined' };

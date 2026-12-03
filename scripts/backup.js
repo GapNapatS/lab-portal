@@ -35,7 +35,7 @@ async function dump(c) {
   const c = client(); await c.connect();
   try {
     if (cmd === 'run') {
-      await c.query('begin read only'); const data = await dump(c); await c.query('rollback');
+      await c.query('begin isolation level repeatable read read only'); const data = await dump(c); await c.query('rollback');
       const file = path.join(DIR, L.fileName(new Date())), tmp = file + '.part';
       fs.writeFileSync(tmp, L.encrypt(Buffer.from(JSON.stringify(data)), pw)); fs.renameSync(tmp, file);
       for (const n of L.toDelete(fs.readdirSync(DIR), KEEP)) fs.unlinkSync(path.join(DIR, n));
@@ -43,7 +43,7 @@ async function dump(c) {
     } else if (cmd === 'drill') {
       const names = fs.readdirSync(DIR).filter(n => /^lab-portal-.*\.enc$/.test(n)).sort(); if (!names.length) throw new Error('no backup file yet');
       const data = JSON.parse(L.decrypt(fs.readFileSync(path.join(DIR, names.at(-1))), pw).toString());
-      await c.query('drop schema if exists restore_drill cascade'); await c.query('create schema restore_drill');
+      await c.query('begin'); await c.query('create schema restore_drill');   // all inside one transaction that is always rolled back: nothing can be left behind
       let bad = 0;
       try {
         for (const [t, rows] of Object.entries(data.tables)) {
@@ -53,8 +53,8 @@ async function dump(c) {
           const ok = n === rows.length; if (!ok) bad++;
           console.log(`${ok ? 'PASS' : 'FAIL'}  ${t}: backup ${rows.length}, restored ${n}, live now ${live}`);
         }
-      } finally { await c.query('drop schema restore_drill cascade'); }
-      console.log(bad ? `DRILL FAILED (${bad} tables)` : `DRILL OK from ${names.at(-1)} (taken ${data.taken_at}); scratch schema dropped`); if (bad) process.exitCode = 1;
+      } finally { await c.query('rollback'); }
+      console.log(bad ? `DRILL FAILED (${bad} tables)` : `DRILL OK from ${names.at(-1)} (taken ${data.taken_at}); scratch copy rolled back`); if (bad) process.exitCode = 1;
     } else console.log('usage: node scripts/backup.js run | drill');
   } finally { await c.end(); }
 })().catch(e => { console.error('ERROR:', e.message); process.exit(1); });

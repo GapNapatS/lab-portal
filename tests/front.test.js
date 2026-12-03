@@ -56,3 +56,17 @@ test('F6 page hardening: CSP meta is the first thing in head, no inline scripts,
   assert.ok(sums.length >= 4);
   for (const l of sums) { const [h, n] = l.split(/\s+\*?/); assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'vendor', n))).digest('hex'), h, n + ' changed'); }
 });
+
+test('F8 privacy notice: states backups and retention, names the PDPC, and is linked from the sign-in screen', () => {
+  const root = path.join(__dirname, '..');
+  const p = fs.readFileSync(path.join(root, 'privacy.html'), 'utf8'), a = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  for (const w of [/Backups/, /30 days/, /2 years/, /PDPC/, /72 hours/, /Singapore/, /online right now/i, /who has read it/i, /sign-in email/i, /withdraw consent/i]) assert.match(p, w, String(w));
+  for (const w of [/within 90 days/, /stay in a bin/, /by email/]) assert.doesNotMatch(p, w, 'claim the code does not back: ' + w);
+  assert.match(a, /signedOut\(\)[\s\S]{0,900}privacy\.html/);
+});
+
+test('F9 every Realtime channel is private (needs the realtime.messages policies from migration sec4)', () => {
+  const a = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const calls = a.match(/sb\.channel\([^\n]*/g) || []; assert.equal(calls.length, 3);
+  for (const c of calls) assert.match(c, /private:\s*true/, c);
+});

@@ -1,0 +1,11 @@
+# Free: opens a pull request when the database library (pg) or a GitHub Action has a security fix.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/tests"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

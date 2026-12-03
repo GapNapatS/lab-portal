@@ -82,7 +82,7 @@ test('PR5 set_my_name changes only your own display name (1-80 chars); member_li
 }));
 test('PR6 profile photos: private bucket, images only, 300 KB, own folder; the lab (active members) can see them', () => withTx(async ({ as, root, refused }) => {
   const [b] = await root("select public, file_size_limit, allowed_mime_types from storage.buckets where id = 'avatars'");
-  assert.equal(b.public, false); assert.equal(Number(b.file_size_limit), 307200); assert.deepEqual(b.allowed_mime_types, ['image/*']);
+  assert.equal(b.public, false); assert.equal(Number(b.file_size_limit), 307200); assert.deepEqual(b.allowed_mime_types, ['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
   const put = (u, key) => as(u, "insert into storage.objects (bucket_id, name, owner_id) values ('avatars', $1, $2) returning name", [key, u]);
   await put(U.m1, `${U.m1}/me.jpg`);
   await refused(put(U.m2, `${U.m1}/hijack.jpg`));
