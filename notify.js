@@ -42,7 +42,8 @@ async function loadNotes() {
 }
 function subscribeNotes() {
   if (NOTE.ch) sb.removeChannel(NOTE.ch);
-  NOTE.ch = sb.channel('notes-' + S.user.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'member_id=eq.' + S.user.id }, () => loadNotes()).subscribe();
+  NOTE.ch = sb.channel('notes-' + S.user.id).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: 'member_id=eq.' + S.user.id }, () => loadNotes())
+    .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'notifications' }, () => loadNotes()).subscribe();   // a notice cleared because its task is done (the filter cannot be used on a delete)
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.user) { loadNotes(); pushHealth(); } });
 }
 

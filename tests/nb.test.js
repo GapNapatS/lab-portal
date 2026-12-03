@@ -189,3 +189,30 @@ test('NB14 an instant event calls the sender once when the sender is configured,
   assert.equal(h['x-push-secret'], 'test-secret');
   await assert.rejects(as(U.admin, 'select * from private.push_config'), /permission denied/, 'the shared secret is unreadable to members, admin included');
 }));
+
+// ---------- a notice goes away when the thing it is about is done (Gap, 3 Dec) ----------
+test('NB15 a signature notice disappears when the request is signed or declined; a deadline notice when my parts are all handed in or the task closes; a move request when decided', () => withTx(async ({ as, root }) => {
+  await fresh(root);
+  const sigReq = (id) => root("insert into public.signature_requests (id, requester_id, title, file_path, file_name) values ($1, $2, 'Form', $3, 'f.pdf')", [id, U.m1, U.m1 + '/' + id + '/f.pdf']);
+  await sigReq(SIG);
+  assert.equal(await count(root, U.admin, 'signature'), 1);
+  await root("update public.signature_requests set status = 'signed', signed_path = $2 where id = $1", [SIG, U.m1 + '/' + SIG + '/signed.pdf']);
+  assert.equal(await count(root, U.admin, 'signature'), 0, 'signed: gone');
+  const SIG2 = '00000000-0000-4000-e000-0000000000c3'; await sigReq(SIG2);
+  await root("update public.signature_requests set status = 'declined' where id = $1", [SIG2]);
+  assert.equal(await count(root, U.admin, 'signature'), 0, 'declined: gone');
+  // deadline notices for task t1 (parts p1, p2)
+  await root("insert into public.notifications (member_id, kind, title, target, dedupe_key) values ($1, 'reminder', 'Individual task', $2, 'x1'), ($3, 'reminder', 'Individual task', $2, 'x2')", [U.m1, 'task:' + T.t1, U.m2]);
+  await as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'a')", [P.p1, T.t1, U.m1]);
+  assert.equal(await count(root, U.m1, 'reminder'), 1, 'one part still open: stays');
+  await as(U.m1, "insert into public.submissions (part_id, task_id, member_id, text) values ($1, $2, $3, 'b')", [P.p2, T.t1, U.m1]);
+  assert.equal(await count(root, U.m1, 'reminder'), 0, 'all my parts handed in: gone');
+  assert.equal(await count(root, U.m2, 'reminder'), 1, "someone else's notice stays");
+  await root("update public.tasks set status = 'closed' where id = $1", [T.t1]);
+  assert.equal(await count(root, U.m2, 'reminder'), 0, 'task closed: gone for everyone');
+  // a move request notice goes once somebody decides
+  const rid = (await root("insert into public.deadline_move_requests (part_id, requester_id, reason, requested_deadline) values ($1, $2, 'sick', now() + interval '9 days') returning id", [P.p3, U.m1]))[0].id;
+  await root("insert into public.notifications (member_id, kind, title, target, dedupe_key) values ($1, 'move_request', 'Poster', $2, 'mv')", [U.lead, 'moves:' + rid]);
+  await root("update public.deadline_move_requests set status = 'refused', decided_at = now() where id = $1", [rid]);
+  assert.equal(await count(root, U.lead, 'move_request'), 0, 'decided: gone');
+}));

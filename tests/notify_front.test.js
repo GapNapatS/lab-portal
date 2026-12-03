@@ -91,3 +91,5 @@ test('NF11 editor round 3 (Gap 3 Dec): tool strip is one scrolling row, quick te
   assert.match(app, /id="fs-quick"/); assert.match(app, /id="fs-redraw"/); assert.match(app, /localStorage\.setItem\(QK/);
   assert.match(rd('fillsign.js'), /line: \{ lines: \[\[\[-0\.5, 0\], \[0\.5, 0\]\]\], stroke: 0\.03/);
 });
+
+test('NF12 the bell reloads when a notice is cleared', () => { assert.match(notify, /event: 'DELETE', schema: 'public', table: 'notifications'/); });
