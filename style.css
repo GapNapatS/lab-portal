@@ -565,3 +565,8 @@ dialog:has(.fs) #dlg-body+p{display:none}
 .fs-quick{min-height:0}
 .fs-gbtns{left:100%;top:50%;transform:translateY(-50%);margin:0 0 0 6px}
 .fs-gbtns button{width:34px;height:34px;font-size:1rem}
+
+/* 3 Dec (Gap): no rubber-band pull of the page/header; a open dialog (Fill & Sign) locks the page behind it */
+html,body{overscroll-behavior-y:none}
+body:has(dialog[open]){overflow:hidden}
+dialog{overscroll-behavior:contain}

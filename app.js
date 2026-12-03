@@ -2047,7 +2047,7 @@ async function sigSign(r, names) {
   // Layout after the mobile fill-and-sign pattern (Adobe Acrobat Fill & Sign and others): slim top bar (close, title, undo, save), the page takes all the room,
   // the tools sit in a dock at the bottom where a thumb reaches; item buttons (size, copy, delete) appear in the dock only while an item is selected.
   dialog(`<div class="fs"><div class="fs-top"><button class="small" id="fs-x" aria-label="Close">✕</button><div class="fs-title"><h2 class="fs-h">${esc(r.title)}</h2><p class="dim fs-from">From ${esc(names[r.requester_id] || '?')}${r.note ? ' · ' + esc(r.note) : ''}</p></div>
-      <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button><button class="primary small" id="fs-save">Save</button></div>
+      <button class="small" id="fs-undo" title="Undo (Ctrl+Z)">↶ Undo</button><button class="primary small" id="fs-save">Send</button></div>
     <div id="fs-pad" class="fs-padbox" hidden><p class="dim" style="margin:0 0 4px">Draw your signature once; it is saved privately and used on every PDF.</p>
       <canvas id="fs-padc" width="520" height="240"></canvas><p class="row" style="flex:0;margin:6px 0 0"><button class="primary small" id="fs-padok">Use this signature</button><button class="small" id="fs-padclear">Clear</button><button class="small" id="fs-padx">Cancel</button></p></div>
     <div class="fs-stage"><div class="fs-pages" id="fs-pages"></div><span class="fs-zoom"><button id="fs-zp" aria-label="Zoom in">＋</button><button id="fs-zm" aria-label="Zoom out">−</button></span></div>
@@ -2200,6 +2200,9 @@ async function sigSign(r, names) {
   pagesBox.addEventListener('mousedown', (e) => { if ((tool !== 'select' || justPlaced) && !e.target.closest('.fs-it')) e.preventDefault(); });
   setTool('select'); setSel(-1); paintQuick(); $q('fs-redraw').onclick = () => { setTool('select'); showPad(); };
   $q('fs-done').onclick = () => setSel(-1);
+  // the page behind must never scroll: block one-finger drags that cannot scroll the sheet itself (Gap 3 Dec)
+  const dlgEl = document.getElementById('dlg'); const lockMove = (e) => { if (e.touches.length > 1 || !dlgEl || !dlgEl.querySelector('.fs')) return; const sc = e.target.closest && e.target.closest('.fs-pages'); if (!sc || (sc.scrollHeight <= sc.clientHeight + 1 && sc.scrollWidth <= sc.clientWidth + 1)) e.preventDefault(); };
+  if (dlgEl && !dlgEl._fsLock) { dlgEl._fsLock = true; dlgEl.addEventListener('touchmove', lockMove, { passive: false }); }
   $q('fs-gall').onclick = () => { for (const g of [...ghosts]) if (!acceptGhost(g)) break; repaint(); };
   $q('fs-gnone').onclick = () => { ghosts.length = 0; repaint(); };
   for (let n = 1; n <= pdf.numPages; n++) { const pg = await pdf.getPage(n), vp = pg.getViewport({ scale: 1.6 }), { cv } = pageEls[n - 1]; cv.width = vp.width; cv.height = vp.height; cv.style.aspectRatio = vp.width + ' / ' + vp.height;
@@ -2208,7 +2211,7 @@ async function sigSign(r, names) {
   $q('fs-save').onclick = () => guard(async () => {
     const btn = $q('fs-save'); const real = items.filter(i => i.t !== 'text' || /\S/.test(i.s));
     if (!real.length && !confirm('Nothing has been placed on the PDF. Send it back unchanged?')) return;
-    btn.disabled = true; btn.textContent = 'Saving…';
+    btn.disabled = true; btn.textContent = 'Sending…';
     try {
       const fontBytes = new Uint8Array(await (await fetch('vendor/Sarabun-Regular.ttf')).arrayBuffer());
       await document.fonts.load('20px Sarabun', 'ก');
@@ -2221,7 +2224,7 @@ async function sigSign(r, names) {
       must(await sb.storage.from('signatures').upload(path, new Blob([out], { type: 'application/pdf' }), { contentType: 'application/pdf' }));
       must(await sb.from('signature_requests').update({ status: 'signed', signed_path: path, signed_name: r.file_name.replace(/\.pdf$/i, '') + ' (signed).pdf', signed_at: new Date().toISOString() }).eq('id', r.id));
       dirty = false; dlg.close(); flash('Filled, signed and sent back ✅'); render();
-    } finally { btn.disabled = false; btn.textContent = 'Save and send back'; }
+    } finally { btn.disabled = false; btn.textContent = 'Send'; }
   });
 }
 

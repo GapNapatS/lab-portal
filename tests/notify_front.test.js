@@ -119,3 +119,10 @@ test('NF15 dock round 6: icon row, Name tool, contextual selection bar, quick te
   assert.match(app, /h\.hidden = k === 'select'/, 'no standing hint');
   assert.match(css, /\.fs-zoom\{position:absolute/); assert.match(css, /\.fs-gbtns button\{width:34px/);
 });
+
+test('NF16 3 Dec: Send wording, no page rubber-band, page locked behind the editor, BETA ribbon in flow (not over the header)', () => {
+  assert.match(app, /id="fs-save">Send</); assert.doesNotMatch(app, /Save and send back/);
+  assert.match(css, /html,body\{overscroll-behavior-y:none\}/); assert.match(css, /body:has\(dialog\[open\]\)\{overflow:hidden\}/);
+  assert.match(app, /_fsLock/); assert.match(app, /passive: false/);
+  assert.match(require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'release_lib.js'), 'utf8'), /id="beta-ribbon" style="position:relative/);
+});

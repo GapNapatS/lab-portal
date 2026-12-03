@@ -18,7 +18,7 @@ function toBeta(files, beta) {
   const idx = files['index.html'], cfg = files['config.js'];
   if (typeof idx !== 'string' || !idx.includes(PROD_REF) || !/<title>Lab Portal<\/title>/.test(idx) || !/<body>/.test(idx)) throw new Error('index.html: cannot find the production address, title or body to rewrite');
   if (typeof cfg !== 'string' || !cfg.includes(PROD_REF) || !/anonKey: "[^"]+"/.test(cfg)) throw new Error('config.js: cannot find the production address or key to rewrite');
-  const ribbon = `<div id="beta-ribbon" style="position:fixed;top:0;left:0;right:0;z-index:99999;background:#c0392b;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;letter-spacing:.08em;pointer-events:none">${beta.label || 'BETA'}: test copy, not the real portal</div>`;
+  const ribbon = `<div id="beta-ribbon" style="position:relative;z-index:99999;background:#c0392b;color:#fff;font:600 11px/16px system-ui,sans-serif;text-align:center;letter-spacing:.08em;pointer-events:none">${beta.label || 'BETA'}: test copy, not the real portal</div>`;
   out['index.html'] = idx.split(PROD_REF).join(beta.ref).replace('<title>Lab Portal</title>', '<title>BETA Lab Portal</title>').replace('<body>', '<body>' + ribbon);
   out['config.js'] = cfg.split(PROD_REF).join(beta.ref).replace(/anonKey: "[^"]+"/, `anonKey: "${beta.anonKey}"` + (beta.vapidKey ? `, vapidKey: "${beta.vapidKey}"` : ''));
   out['index.html'] = out['index.html'].replace('icons/apple-touch-icon.png', 'icons/beta-apple-touch-icon.png').replace('<meta name="theme-color" content="#0a5cff">', '<meta name="theme-color" content="#c0392b">');
