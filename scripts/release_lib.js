@@ -10,7 +10,7 @@ const latestTag = (tags) => { const ok = tags.filter(validTag).sort(cmp); return
 const stampAssets = (html, tag) => html.replace(/\?v=[A-Za-z0-9._-]+/g, '?v=' + tag);
 
 // only web files go on the live site
-const SITE_RE = [/^(index|privacy)\.html$/, /^(app|config|fillsign|theme|sw|notify|started)\.js$/, /^style\.css$/, /^manifest\.webmanifest$/, /^icons\//, /^vendor\//];
+const SITE_RE = [/^(index|privacy)\.html$/, /^(app|config|fillsign|theme|sw|notify|started|whatsnew)\.js$/, /^style\.css$/, /^manifest\.webmanifest$/, /^icons\//, /^vendor\//];
 const siteFiles = (files) => files.filter(f => SITE_RE.some(r => r.test(f)));
 
 function toBeta(files, beta) {

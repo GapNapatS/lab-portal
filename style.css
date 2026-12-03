@@ -650,3 +650,4 @@ details.submit-box>summary::-webkit-details-marker{display:none}details.submit-b
 
 .mp-wrap{position:relative}.mp-wrap .mention-pop{left:0;right:0}.fb-text .mention[data-pid]{cursor:pointer}.fb-text a.flink{font-weight:600}
 .fb-card.pulse{animation:fbpulse 2.4s ease-out}@keyframes fbpulse{0%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 3px transparent}}
+.acct-btn{position:relative}.new-dot{position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#e5484d;border:2px solid var(--card,#fff);box-sizing:content-box}.new-dot.inline{position:static;display:inline-block;width:8px;height:8px;margin-left:6px;vertical-align:middle}

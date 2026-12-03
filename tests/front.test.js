@@ -110,3 +110,14 @@ test('F-NM2 the emoji pass skips markup already built (a link href must stay int
   const app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
   assert.ok(app.includes("(/(<[^>]*>)|:([a-z0-9_]{2,12}):/g"), 'emoji replacement skips tags');
 });
+
+// Whats new (Gap, 3 Dec): a list in the account menu, newest first, shipped with the site, signed; each release that changes something visible adds a top entry
+test('F-WN1 the What is new list is loaded, shipped, signed, escaped, and its top entry matches the newest release tag', () => {
+  const wn = fs.readFileSync(path.join(__dirname, '..', 'whatsnew.js'), 'utf8'), app = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'), /<script src="whatsnew\.js\?v=/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'scripts', 'release_lib.js'), 'utf8'), /started\|whatsnew/);
+  assert.ok(wn.includes("'Written by AI, approved by Aj Gap.'") && /esc\(i\)/.test(wn) && /esc\(r\.v\)/.test(wn));
+  assert.ok(app.includes('open-wn') && app.includes('wnShow()'));
+  const tags = [...fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8').matchAll(/^- (v\d+\.\d+\.\d+)/gm)].map(m => m[1]);
+  assert.ok(wn.includes("v: '" + tags[tags.length - 1] + "'"), 'the newest changelog tag has an entry in whatsnew.js');
+});
