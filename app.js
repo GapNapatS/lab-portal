@@ -1,6 +1,6 @@
 // Lab Portal front end. All access rules are enforced by the database (row-level security);
 // this file only decides what to show. Times are shown and typed in Bangkok time.
-const sb = supabase.createClient(LAB.url, LAB.anonKey);
+const sb = supabase.createClient(LAB.url, LAB.anonKey, { auth: { flowType: 'pkce' } });   // PKCE: the sign-in code, not the token, travels in the address bar (security fix 6, 3 Dec 2026)
 // Student view is read-only: every write is stopped here, before it reaches the database.
 const RO = 'Student view: nothing is saved. Exit it (account menu) to make changes.';
 { const from = sb.from.bind(sb), rpc = sb.rpc.bind(sb), stFrom = sb.storage.from.bind(sb.storage);
@@ -1893,8 +1893,8 @@ function bindChat() {
 // The PDF is stamped in the admin's browser (pdf.js draws the page, pdf-lib places the signature image); nothing leaves Supabase.
 const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('Could not load ' + src)); document.head.appendChild(s); });
 async function pdfTools() {
-  await Promise.all([loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'), loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js')]);
-  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  await Promise.all([loadScript('vendor/pdf-3.11.174.min.js'), loadScript('vendor/pdf-lib-1.17.1.min.js')]);
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker-3.11.174.min.js';
 }
 const SIGCHIP = { pending: '⏳ waiting for Gap', signed: '✅ signed', declined: '✖ declined' };
 async function sigPanel() {

@@ -35,3 +35,24 @@ test('F5 the admin sees a red bubble on the People button (join requests + sign-
   for (const s of ['function paintPeopleBadge', 'pp-badge', 'req-open', "openSettings('admin')"]) assert.ok(src.includes(s), s);
   assert.ok(/isAdmin\(\) && !preview\(\) \? \(S\.pendN \|\| 0\) \+ \(S\.reqN \|\| 0\)/.test(src), 'badge counts only for the real admin');
 });
+
+test('F6 page hardening: CSP meta is the first thing in head, no inline scripts, no third-party script or CDN anywhere, vendored files unchanged, PKCE, anti-framing', () => {
+  const root = path.join(__dirname, '..'), html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  const head = html.slice(html.indexOf('<head>') + 6);
+  assert.ok(head.startsWith('<meta charset="utf-8"><meta http-equiv="Content-Security-Policy"'), 'CSP must come right after charset');
+  const csp = /Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+  assert.ok(/(^|; )script-src 'self'(;|$)/.test(csp), "script-src is 'self' only");
+  for (const bad of ["'unsafe-eval'", 'cdn.', 'http:', '*']) assert.ok(!csp.split(';').find(d => /^\s*script-src/.test(d) && d.includes(bad)), 'script-src has ' + bad);
+  for (const d of ["object-src 'none'", "base-uri 'none'", "frame-src 'none'", "default-src 'self'"]) assert.ok(csp.includes(d), d);
+  assert.equal([...html.matchAll(/<script(?![^>]*\ssrc=)[^>]*>/g)].length, 0, 'no inline <script>');
+  for (const f of ['index.html', 'privacy.html', 'app.js', 'style.css']) {
+    const t = fs.readFileSync(path.join(root, f), 'utf8');
+    assert.ok(!/(src|href)=["']https?:\/\/(cdn|unpkg|.*cdnjs)/.test(t), f + ' loads from a CDN');
+    assert.ok(!/loadScript\(['"]https?:/.test(t), f + ' loads a script from another site');
+  }
+  assert.ok(/flowType: 'pkce'/.test(src), 'PKCE sign-in');
+  assert.ok(fs.readFileSync(path.join(root, 'theme.js'), 'utf8').includes('window.top !== window.self'), 'anti-framing');
+  const sums = fs.readFileSync(path.join(root, 'vendor', 'SHA256SUMS'), 'utf8').trim().split('\n');
+  assert.ok(sums.length >= 4);
+  for (const l of sums) { const [h, n] = l.split(/\s+\*?/); assert.equal(require('crypto').createHash('sha256').update(fs.readFileSync(path.join(root, 'vendor', n))).digest('hex'), h, n + ' changed'); }
+});
