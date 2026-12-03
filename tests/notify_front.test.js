@@ -79,7 +79,6 @@ test('NF9 phone fixes round 2 (Gap 3 Dec): toolbar buttons do not stretch, line 
   assert.match(app, /it\.t === 'line' \? '-0\.5 -0\.06 1 0\.12'/);
   assert.match(app, /getCoalescedEvents/); assert.match(app, /quadraticCurveTo/);
   assert.match(html, /maximum-scale=1,user-scalable=no/); assert.match(app, /gesturestart/);
-  for (const w of ['Date', 'Tick', 'Sign']) assert.ok(app.includes("'" + w + "']"), 'tool label ' + w);
 });
 
 test('NF10 the signature is cropped to its ink and the pad is tall enough for a big stroke', () => {
@@ -98,4 +97,16 @@ test('NF13 editor layout round 4: tools in a bottom dock, page-only zoom, taller
   for (const id of ['fs-top', 'fs-dock', 'fs-zp', 'fs-zm']) assert.ok(app.includes(id), id);
   assert.match(app, /pagesBox\.style\.setProperty\('--z'/); assert.match(app, /touchmove/);
   assert.match(css, /\.fs-ta\{overflow:visible;padding-top/); assert.match(css, /\.fs-pg\{width:calc\(100% \* var\(--z,1\)\)/);
+});
+
+test('NF14 suggestions: the label finder spots Name/Date/Signature (English and Thai) as labels, not words in sentences', () => {
+  const src = app.match(/const LAB = (\/.*\/gi);/)[1], LAB = eval(src);
+  const hits = (str) => { LAB.lastIndex = 0; const out = []; let m; while ((m = LAB.exec(str))) { const rest = str.slice(m.index + m[0].length).trim(); if (/[:：]/.test(m[0]) || rest === '' || /^[_.\-…\s]/.test(rest)) out.push(m[0].trim()); } return out; };
+  assert.deepEqual(hits('Name: ______________________    Date: ____________'), ['Name:', 'Date:']);
+  assert.deepEqual(hits('Signature: ______'), ['Signature:']);
+  assert.deepEqual(hits('ลงชื่อ ................'), ['ลงชื่อ']); assert.deepEqual(hits('วันที่ ........'), ['วันที่']);
+  assert.deepEqual(hits('The name of the study is not a label'), [], 'a word in a sentence is not a label');
+  assert.deepEqual(hits('Design the update'), [], 'no match inside other words');
+  assert.match(app, /fs-gok/); assert.match(css, /\.fs-ta\{min-height:0;width:auto\}/);
+  const order = [...app.matchAll(/\['(select|sig|text|date|check|cross|dot|line)', '/g)].map(m => m[1]).slice(0, 8); assert.deepEqual(order.slice(0, 3), ['select', 'sig', 'text'], 'Sign is second, not last');
 });

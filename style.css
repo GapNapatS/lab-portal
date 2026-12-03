@@ -542,3 +542,11 @@ dialog:has(.fs) #dlg-body+p{display:none}
 .fs-it::before{content:'';position:absolute;inset:-12px;z-index:-1}   /* a bigger grab area so small items are easy to move */
 .fs-grip{width:30px;line-height:24px;font-size:16px;top:-26px;left:-4px}
 .fs-dock button.small{min-height:40px}
+
+.fs-ta{min-height:0;width:auto}   /* the generic textarea rule (min-height 90px, width 100%) made a one-line text box tall */
+.fs-tool{min-width:46px;font-size:1.15rem;padding:6px 10px}
+.fs-ghost{position:absolute;border:1.5px dashed var(--accent);border-radius:4px;background:rgba(122,162,255,.12);color:rgba(13,13,26,.55);font-family:"Sarabun",sans-serif;line-height:1.2;white-space:pre;padding:0 3px}
+.fs-g-sig{padding:0}.fs-g-sig img{width:100%;display:block;mix-blend-mode:multiply;opacity:.55}
+.fs-gbtns{position:absolute;left:0;top:100%;display:flex;gap:6px;margin-top:4px;opacity:1}
+.fs-gbtns button{width:40px;height:40px;padding:0;border-radius:50%;font-size:1.15rem;line-height:1;color:#fff;border:0;font-family:sans-serif;opacity:1}
+.fs-gok{background:#2e9d5b}.fs-gno{background:#c0392b}
