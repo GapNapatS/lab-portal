@@ -105,7 +105,7 @@ function accountMenu() {
   const name = S.me?.name || S.user.user_metadata?.full_name || S.user.email;
   const av = `<span class="avatar" style="background:hsl(${hue(S.user.id)} 45% 45%)">${avInner(S.user.id, name)}</span>`;
   const box = document.getElementById('acct');
-  box.innerHTML = `<button class="acct-btn" id="acct-btn" aria-haspopup="true" aria-expanded="false" title="${esc(S.user.email)}">${av}<span class="nm">${esc(name)}</span></button><div class="acct-menu" id="acct-menu" hidden></div>`;
+  box.innerHTML = `<button class="acct-btn" id="acct-btn" aria-haspopup="true" aria-expanded="false" title="${esc(S.user.email)}">${av}<span class="nm">${esc(name)}</span>${typeof wnUnseen === 'function' && wnUnseen() ? '<i class="new-dot" aria-label="New"></i>' : ''}</button><div class="acct-menu" id="acct-menu" hidden></div>`;
   const menu = document.getElementById('acct-menu'), btn = document.getElementById('acct-btn');
   const close = () => { menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
   const fill = async () => {
@@ -118,11 +118,13 @@ function accountMenu() {
            <div class="menu-sub"><select id="mv-as"><option value="">Choose a group…</option>${groups.map(g => `<option value="${g.id}">A student in ${esc(g.name)}</option>`).join('')}<option value="none">A student with no group</option></select></div>`) : ''}
       <button class="menu-item" id="open-settings"><span class="mi">⚙️</span>Settings</button>
       ${typeof gsHow === 'function' ? '<button class="menu-item" id="open-gs"><span class="mi">❓</span>How this works</button>' : ''}
+      ${typeof wnShow === 'function' ? `<button class="menu-item" id="open-wn"><span class="mi">✨</span>What’s new ${typeof wnUnseen === 'function' && localStorage.getItem('wnSeen') !== wnLatest() ? '<i class="new-dot inline"></i>' : ''}</button>` : ''}
       <a class="menu-item" href="privacy.html"><span class="mi">🔒</span>Privacy</a>
       <div class="menu-sep"></div>
       <div class="dim" style="padding:4px 12px;font-size:12px">Lab Portal ${APP_VER}</div>
       <button class="menu-item" id="bye"><span class="mi">↪</span>Sign out</button>`;
     document.getElementById('open-settings').onclick = () => { close(); guard(() => openSettings('profile')); };
+    const wnb = document.getElementById('open-wn'); if (wnb) wnb.onclick = () => { close(); wnShow(); };
     const gsb = document.getElementById('open-gs'); if (gsb) gsb.onclick = () => { close(); guard(gsHow); };
     const as = document.getElementById('mv-as');
     if (as) as.onchange = () => { if (!as.value) return; const g = groups.find(x => x.id === as.value);
