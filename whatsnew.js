@@ -2,6 +2,10 @@
 // Written for students in plain words. When a release changes something a member would notice, add an entry at the TOP with the release tag.
 const WN_SIGN = 'Written by AI, approved by Aj Gap.';
 const WHATS_NEW = [
+  { v: 'v1.1.0', date: '4 Dec 2026', items: [
+    'New Schedule tab: meetings and events you are invited to, all in one place. Tap “Add to my calendar” to put one in Google Calendar, Outlook or any other calendar (you choose once; nothing is linked to this site).',
+    'Chats now notify you about new messages, one notification per chat until you open it. In any chat, tap the bell at the top to mute it for an hour, a day, a week, a time you choose, or until you turn it back on. Mentions of you still come through.',
+    'The anatomical heart emoji is in the emoji picker.'] },
   { v: 'v1.0.0', date: '4 Dec 2026', items: [
     'Version 1.0: the portal is open to the whole lab.',
     'Notification bubbles now sit on the tab icons instead of over the words, and the News bubble clears once you mark a post as read.',

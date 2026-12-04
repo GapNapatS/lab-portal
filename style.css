@@ -652,3 +652,12 @@ details.submit-box>summary::-webkit-details-marker{display:none}details.submit-b
 .mp-wrap{position:relative}.mp-wrap .mention-pop{left:0;right:0}.fb-text .mention[data-pid]{cursor:pointer}.fb-text a.flink{font-weight:600}
 .fb-card.pulse{animation:fbpulse 2.4s ease-out}@keyframes fbpulse{0%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 3px transparent}}
 .acct-btn{position:relative}.new-dot{position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:50%;background:#e5484d;border:2px solid var(--card,#fff);box-sizing:content-box}.new-dot.inline{position:static;display:inline-block;width:8px;height:8px;margin-left:6px;vertical-align:middle}
+
+/* Schedule (v1.1) */
+.sch-head{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.sch-head h2{margin:0;flex:1}
+.ev{display:flex;gap:14px;align-items:flex-start;margin-bottom:10px}
+.ev-date{flex:0 0 52px;text-align:center;border:1px solid var(--line);border-radius:10px;padding:6px 0;background:var(--chip)}.ev-date b{display:block;font-size:1.4rem;line-height:1.1}.ev-date span{font-size:.8rem;color:var(--dim);text-transform:uppercase}
+.ev-main{flex:1;min-width:0}.ev-main h3{margin:0 0 2px}.ev-notes{white-space:pre-wrap;margin:6px 0}.ev-who{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}.ev-act{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.ev-act .btn{display:inline-block;text-decoration:none}.sch-past{margin-top:14px}.sch-past summary{cursor:pointer;color:var(--dim);margin-bottom:8px}
+.ch.muted{opacity:.6}
+@media (max-width:720px){.bar button{font-size:.7rem}.ev{gap:10px}}
